@@ -1,6 +1,6 @@
-# Dependabot for this repository. Its pull requests are read and merged by
-# hand: this repository does not run the gate on itself (it has no caller
-# workflow).
+# Dependabot for this repository. Its pull requests go through the gate
+# like any caller's (.github/workflows/dep-review.yaml, pinned to a
+# release, not to this branch).
 version: 2
 updates:
   - package-ecosystem: gomod
