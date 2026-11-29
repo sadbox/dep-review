@@ -46,8 +46,9 @@ the `go` line of `go.mod`.
   read and no age. In the README's words, a gate release reaches every caller unread, and no pull
   request runs the new gate before it merges. A release that changes `gate.yml`'s inputs or secrets
   has to be a new major. See [The owner's own workflows](README.md#the-owners-own-workflows).
-- This repository does not run the gate on itself: its own Dependabot pull requests (Go modules and
-  Actions) are read and merged by hand (`.github/dependabot.yml`).
+- This repository runs the gate on itself (`.github/workflows/dep-review.yaml`): its own Dependabot
+  pull requests (Go modules and Actions) are decided by the release of `gate.yml` that workflow pins,
+  not by the code on the branch. See [What it does not catch](README.md#what-it-does-not-catch).
 - `examples/` holds the two workflows a caller copies. The rest of a caller's setup is in
   [Using it in a repository](README.md#using-it-in-a-repository).
 
@@ -154,6 +155,19 @@ too.
   is none.
 - **What this file calls deliberate is not a defect.** If the decision
   itself looks wrong, raise it as a question.
+
+### Dependabot pull requests
+
+Addressed to Codex's review on GitHub, and to nobody else.
+
+- Do not review a pull request that Dependabot opened: author
+  `dependabot[bot]`, branch `dependabot/...`. The dependency gate
+  (this repository's own `gate.yml`, called from `.github/workflows/dep-review.yaml`)
+  reads those updates and decides on them. Report no findings, and say in
+  one line that the pull request is left to the gate.
+- This goes by who opened the pull request, not by what it changes. A
+  dependency update that a person or another agent opened is reviewed like
+  any other change. If you cannot tell who opened it, review it.
 
 ## Where the detail lives
 
