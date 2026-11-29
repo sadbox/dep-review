@@ -558,11 +558,12 @@ and it then gets no status, comment or notification.
 - Anything in the owner's own reusable workflows (`sadbox/ci`,
   `sadbox/dep-review`): a release of one merges unread and at once.
   That covers what the owner wrote and whatever third-party update was
-  merged there before the tag. Both repositories run the gate on
-  themselves, so such an update is merged under the rules above (by the
-  owner where the gate has no rule), not read by a person first; the
-  owner's tag is the one check left. The gate's jobs run with the gate
-  app's key.
+  merged there before the tag. This repository runs the gate on itself,
+  so here such an update is merged under the rules above (by the owner
+  where the gate has no rule), not read by a person first; in
+  `sadbox/ci` the owner merges it by hand, unless that repository runs
+  the gate too. Either way the owner's tag is the one check left. The
+  gate's jobs run with the gate app's key.
 - What an action or an install script downloads when it runs: a tool, an
   installer, a prebuilt binary. The model sees the lines that fetch it.
 - An install script in a repository whose `.npmrc` turns scripts off, when
