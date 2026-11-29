@@ -20,7 +20,7 @@ jobs:
   # job also builds the tools and lints, hence 30 minutes. -count=1: a go
   # test pass from setup-go's cache never stands in for a run.
   go:
-    uses: sadbox/ci/.github/workflows/go.yml@d22f8f95bcc884ba539ce3f53c552823cff3230d # v0.6.0
+    uses: sadbox/ci/.github/workflows/go.yml@689eff768c2e7660a56a7d5fd0b3036f98fed161 # v0.7.0
     permissions:
       contents: read
     with:
