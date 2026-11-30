@@ -539,7 +539,12 @@ remember at all needs a person for good (`vetoes_forgotten`).
    The gate makes one request with it: the comment that asks Dependabot
    to rebase a pull request whose merge it holds. Without it such a pull
    request waits for a person. The token expires: an expired one fails
-   the gate's run whenever a merge is held, until it is replaced.
+   the gate's run whenever a merge is held, until it is replaced. What
+   it can do beyond that comment: comment on and edit pull requests as
+   that user, give Dependabot its other commands, and edit the gate's
+   own comment, whose first line is what the gate remembers (a veto, a
+   first-seen time). It cannot push or merge. Keep it where the app's
+   key is.
 
 ### npm: turning install scripts off
 

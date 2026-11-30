@@ -155,7 +155,7 @@ func TestHeldForTheBase(t *testing.T) {
 			if !ok || m.Outcome != ActionWait || m.Head != headA || !m.Deadline.Equal(t0.Add(-time.Hour).Add(7*24*time.Hour)) {
 				t.Errorf("marker %+v (parsed: %t), want a wait the scheduled job takes up, with the deadline", m, ok)
 			}
-			for _, want := range []string{heldWait + tc.held, heldWayOut, "The gate did not ask Dependabot for this head: the repository gives it no token to ask with, or the ask failed and the next run tries again."} {
+			for _, want := range []string{heldWait + tc.held, heldWayOut, "The gate did not ask Dependabot for this head: the repository gives it no token to ask with, the pull request changed under this run, or the ask failed and the next run tries again."} {
 				if !strings.Contains(body, want) {
 					t.Errorf("the comment lacks %q", want)
 				}
@@ -205,7 +205,10 @@ func TestHeldUntilTheDeadline(t *testing.T) {
 	body := f.gateComment(testPR)
 	want := "**Needs a person.** The wait deadline has passed. Every fact below holds and the model raised no veto, but the gate did not ask GitHub to merge: " +
 		fmt.Sprintf(heldBecause, "`go.sum`")
-	if !strings.Contains(body, want) || !strings.Contains(body, heldWayOut) || strings.Contains(body, allow.ReasonChecksDeadline.Explain()) {
+	// At the deadline the way out is a person's alone: no ask is made and
+	// the head is not looked at again (spec section 11, amendment 84).
+	const deadlineWayOut = "**Way out:** Ask Dependabot to rebase the pull request, or look at what the merge would give and merge by hand."
+	if !strings.Contains(body, want) || !strings.Contains(body, deadlineWayOut) || strings.Contains(body, allow.ReasonChecksDeadline.Explain()) {
 		t.Errorf("the comment lacks %q or the way out, or speaks of checks:\n%s", want, body)
 	}
 }

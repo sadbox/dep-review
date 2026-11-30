@@ -2,12 +2,14 @@ package land
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -201,6 +203,12 @@ func TestHeldMergeAsksDependabotToRebase(t *testing.T) {
 		if err != nil || res.Action != ActionPerson || len(r.asked) != 0 {
 			t.Errorf("%+v, %v, asked %q", res, err, r.asked)
 		}
+		// The comment promises no ask and no second look: there is none.
+		body := f.gateComment(testPR)
+		if !strings.Contains(body, "The gate asks nobody once the deadline has passed, and does not look at this head again.") ||
+			strings.Contains(body, "next run tries again") || strings.Contains(body, "has asked Dependabot") {
+			t.Errorf("the comment at the deadline:\n%s", body)
+		}
 	})
 }
 
@@ -287,17 +295,127 @@ func TestMarkerAskedRebase(t *testing.T) {
 		t.Error("a marker with more asked heads than the cap parses")
 	}
 
-	// The list is capped as it grows.
+	// The list is capped as it grows, and the caller's is not written to.
 	var asked []string
-	r := &rebases{}
-	cfg := Config{Repo: testRepo, Rebaser: r}
 	for i := range maxNotified + 5 {
-		head := fmt.Sprintf("%040x", i+1)
-		if err := askRebaseOnce(context.Background(), cfg, &asked, testPR, head); err != nil {
-			t.Fatal(err)
+		before := asked
+		asked = remembered(asked, fmt.Sprintf("%040x", i+1))
+		if len(before) > 0 && &before[0] == &asked[0] {
+			t.Fatal("remembered wrote to the list it was given")
 		}
 	}
-	if len(asked) != maxNotified || len(r.asked) != maxNotified+5 || asked[len(asked)-1] != fmt.Sprintf("%040x", maxNotified+5) {
-		t.Errorf("%d heads remembered of %d asked, last %q", len(asked), len(r.asked), asked[len(asked)-1])
+	if len(asked) != maxNotified || asked[len(asked)-1] != fmt.Sprintf("%040x", maxNotified+5) {
+		t.Errorf("%d heads remembered, last %q", len(asked), asked[len(asked)-1])
+	}
+
+	// A marker for a pull request nobody was asked about has no such
+	// member, so a build from before the amendment still reads it.
+	none := marker{Outcome: ActionWait, Head: headA}
+	payload := strings.TrimSuffix(strings.TrimPrefix(none.String(), "<!-- dep-review:v2 "), " -->")
+	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil || strings.Contains(string(raw), "asked_rebase") {
+		t.Errorf("a marker with nobody asked: %s (%v)", raw, err)
+	}
+	if got, ok := parseMarker(none.String()); !ok || got.AskedRebase != nil {
+		t.Errorf("read back asked_rebase %q (parsed %t), want none", got.AskedRebase, ok)
+	}
+	raw, _ = base64.RawURLEncoding.DecodeString(strings.TrimSuffix(strings.TrimPrefix(old.String(), "<!-- dep-review:v2 "), " -->"))
+	if !strings.Contains(string(raw), `"asked_rebase":["`+headA+`"]`) {
+		t.Errorf("a marker with a head asked for: %s", raw)
+	}
+}
+
+// The command names a pull request, not a commit. When the pull request
+// is no longer what the evaluation read (Dependabot rebuilt it, it was
+// closed, its base was changed), nobody is asked: the head that is there
+// now has a run of its own.
+func TestRebaseIsNotAskedForAPullRequestThatChanged(t *testing.T) {
+	for name, now := range map[string]string{
+		"the head moved":       pullJSON(testPR, "open", headB, "main", "clean", false),
+		"it was closed":        pullJSON(testPR, "closed", headA, "main", "clean", false),
+		"its base was changed": pullJSON(testPR, "open", headA, "release", "clean", false),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, r := newFake(t), &rebases{}
+			f.compare = compared(1, named("go.sum")...)
+			facts := goodFacts(t)
+			dir := files(t, facts, clean(t))
+			cfg := f.config(t0, &recorder{})
+			cfg.Rebaser = r
+			ev, err := Decide(context.Background(), cfg, filepath.Join(dir, wire.FactsFile), filepath.Join(dir, wire.VerdictsFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Between the evaluation and the ask.
+			f.pulls = []string{now}
+			res, err := Act(context.Background(), cfg, ev)
+			if err != nil || !res.Held {
+				t.Fatalf("%+v, %v", res, err)
+			}
+			if len(r.asked) != 0 {
+				t.Errorf("asked %q for a pull request that changed", r.asked)
+			}
+			if m, ok := parseMarker(f.gateComment(testPR)); !ok || len(m.AskedRebase) != 0 {
+				t.Errorf("marker asked_rebase %q (parsed %t), want none", m.AskedRebase, ok)
+			}
+		})
+	}
+
+	// A pull request that cannot be read again is not asked about, and
+	// that is an error like an ask that failed.
+	f, r := newFake(t), &rebases{}
+	f.compare = compared(1, named("go.sum")...)
+	dir := files(t, goodFacts(t), clean(t))
+	cfg := f.config(t0, &recorder{})
+	cfg.Rebaser = r
+	ev, err := Decide(context.Background(), cfg, filepath.Join(dir, wire.FactsFile), filepath.Join(dir, wire.VerdictsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pulls = []string{`{"number":`}
+	if _, err := Act(context.Background(), cfg, ev); err == nil || !strings.Contains(err.Error(), "could not be read again") || len(r.asked) != 0 {
+		t.Errorf("error %v, asked %q", err, r.asked)
+	}
+}
+
+// An ask that was made is remembered even when the comment that would
+// say so cannot be written: the marker that is there gets the head, so
+// the next run does not ask again.
+func TestRebaseAskSurvivesAFailedCommentWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		failures int // of the app's comment writes in the second run
+		asks     int // in all, after the third run
+	}{
+		{"the comment write fails, the marker write goes through", 1, 1},
+		// Both fail: nothing remembers the ask, and it is made again.
+		{"both writes fail", 2, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, r := newFake(t), &rebases{}
+			// A first run without a token leaves the gate's comment.
+			if _, err := heldRun(t, f, t0, headA, &recorder{}, nil, false); err != nil {
+				t.Fatal(err)
+			}
+			f.compare = compared(1, named("go.sum")...)
+			facts := goodFacts(t)
+			facts.GatheredAt = t0.Add(time.Hour - time.Minute)
+			cfg := failingWrites(f, tc.failures, "/repos/o/r/issues/")
+			cfg.Now, cfg.Rebaser = func() time.Time { return t0.Add(time.Hour) }, r
+			res, err := publish(t, cfg, files(t, facts, clean(t)))
+			if err == nil || res.Action != "" || len(r.asked) != 1 {
+				t.Fatalf("the run whose comment write fails: %+v, %v, asked %q", res, err, r.asked)
+			}
+			m, ok := parseMarker(f.gateComment(testPR))
+			if want := map[int]int{1: 1, 2: 0}[tc.failures]; !ok || len(m.AskedRebase) != want {
+				t.Errorf("marker asked_rebase %q (parsed %t), want %d head(s)", m.AskedRebase, ok, want)
+			}
+			if _, err := heldRun(t, f, t0.Add(2*time.Hour), headA, &recorder{}, r, false); err != nil {
+				t.Fatal(err)
+			}
+			if len(r.asked) != tc.asks {
+				t.Errorf("asked %d times in all, want %d", len(r.asked), tc.asks)
+			}
+		})
 	}
 }

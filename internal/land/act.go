@@ -212,6 +212,8 @@ func Act(ctx context.Context, cfg Config, ev Evaluation) (Result, error) {
 		mk.Asks, mk.AskedAt = min(mk.Asks+1, maxAsks), ev.now
 	}
 	var notifyErr error
+	// askedNow: this run posted Dependabot's rebase command for the head.
+	askedNow := false
 	if msg, ok := notification(cfg, pr, res); ok {
 		notifyErr = notifyOnce(ctx, cfg, &mk.Notified, pr.Head, msg)
 	}
@@ -230,7 +232,9 @@ func Act(ctx context.Context, cfg Config, ev Evaluation) (Result, error) {
 		// pushes is another head with a run of its own. An ask that failed
 		// is returned like a notification that failed, after the comment
 		// and the status, and the next run that holds the head asks again.
-		notifyErr = errors.Join(notifyErr, askRebaseOnce(ctx, cfg, &mk.AskedRebase, pr.Number, pr.Head))
+		var askErr error
+		askedNow, askErr = askRebaseOnce(ctx, cfg, &mk.AskedRebase, pr.Number, pr.Head, ev.branch)
+		notifyErr = errors.Join(notifyErr, askErr)
 		// A security fix would have merged on the fast path, so its owner
 		// is told at once; any other once Dependabot has had a day to
 		// rebuild it (spec section 11, amendment 78).
@@ -241,7 +245,18 @@ func Act(ctx context.Context, cfg Config, ev Evaluation) (Result, error) {
 	}
 
 	if err := upsertComment(ctx, cfg, pr.Number, prev, render(view{res: res, ev: ev, marker: mk, runURL: cfg.RunURL})); err != nil {
-		return Result{}, errors.Join(statusErr, err)
+		if askedNow && prev != nil {
+			// The command is posted and the comment that would remember it
+			// is not written. The marker that is there gets the head, and
+			// nothing else of this run: or the next run would ask again
+			// (spec section 11, amendment 84). Where there is no comment
+			// of the gate's yet, or this write fails too, it does.
+			if kept, ok := parseMarker(prev.Body); ok {
+				kept.AskedRebase = remembered(kept.AskedRebase, pr.Head)
+				err = errors.Join(err, remark(ctx, cfg, prev, kept))
+			}
+		}
+		return Result{}, errors.Join(statusErr, notifyErr, err)
 	}
 	return res, errors.Join(statusErr, notifyErr)
 }

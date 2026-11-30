@@ -61,19 +61,39 @@ func (r *UserRebaser) AskRebase(ctx context.Context, repo string, number int) er
 // once the comment is posted. Dependabot answers a command with a new
 // head, which gets a run of its own, so a head is asked for once: a
 // second command for a head it did not rebuild would get the same answer.
+// made says the command was posted in this call.
+//
+// The command names a pull request, not a commit, so the pull request is
+// read again first: when it is no longer open at head on branch (it was
+// rebuilt, closed or retargeted since the evaluation read it) nobody is
+// asked and nothing is remembered, because the head that is there now has
+// a run of its own, or will.
 //
 // An ask that failed is an error and is not remembered: the next run that
 // holds the head asks again. With no Rebaser nobody is asked and nothing
 // is remembered, so a repository that is given a token later asks then.
-func askRebaseOnce(ctx context.Context, cfg Config, asked *[]string, number int, head string) error {
+func askRebaseOnce(ctx context.Context, cfg Config, asked *[]string, number int, head, branch string) (made bool, err error) {
 	if cfg.Rebaser == nil || slices.Contains(*asked, head) {
-		return nil
+		return false, nil
+	}
+	cur, err := getPull(ctx, cfg, number)
+	if err != nil {
+		return false, fmt.Errorf("land: ask Dependabot to rebase: the pull request could not be read again: %w", err)
+	}
+	if cur.changed(head) != "" || cur.Base.Ref != branch {
+		return false, nil
 	}
 	if err := cfg.Rebaser.AskRebase(ctx, cfg.Repo, number); err != nil {
-		return fmt.Errorf("land: ask Dependabot to rebase: %w", err)
+		return false, fmt.Errorf("land: ask Dependabot to rebase: %w", err)
 	}
-	if *asked = append(*asked, head); len(*asked) > maxNotified {
-		*asked = (*asked)[len(*asked)-maxNotified:]
+	*asked = remembered(*asked, head)
+	return true, nil
+}
+
+// remembered is list with head added, cut to the last maxNotified.
+func remembered(list []string, head string) []string {
+	if list = append(slices.Clone(list), head); len(list) > maxNotified {
+		list = list[len(list)-maxNotified:]
 	}
-	return nil
+	return list
 }

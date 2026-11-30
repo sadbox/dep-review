@@ -88,8 +88,12 @@ type marker struct {
 	HeldSince    time.Time `json:"held_since"`
 	// AskedRebase lists the heads Dependabot was asked to rebase for, by
 	// the comment a user's token posts (askRebaseOnce; spec section 11,
-	// amendment 84). A marker written before the gate asked has none.
-	AskedRebase []string `json:"asked_rebase"`
+	// amendment 84). A marker written before the gate asked has none, and
+	// one for a pull request nobody was asked about has no such member at
+	// all: an older build reads no marker that has a member it does not
+	// know, and would lose what the comment remembered for pull requests
+	// this never touched.
+	AskedRebase []string `json:"asked_rebase,omitempty"`
 	// Fingerprint is the reviewer's fingerprint every Cache entry was
 	// written under.
 	Fingerprint string `json:"fingerprint"`
@@ -621,13 +625,25 @@ func heldLead(v view) string {
 	if v.res.Action == ActionWait {
 		told = " The owner is told if Dependabot has not rebuilt it a day after the hold began, and at once for a security fix."
 	}
-	wayOut := "Dependabot rebuilds such a pull request by itself when the two changes conflict, and the new head gets a run of its own. " +
-		"If it has not, ask Dependabot to rebase the pull request, or look at what the merge would give and merge by hand. " +
-		"The gate did not ask Dependabot for this head: the repository gives it no token to ask with, or the ask failed and the next run tries again."
-	if slices.Contains(v.marker.AskedRebase, v.ev.PullRequest.Head) {
+	asked := slices.Contains(v.marker.AskedRebase, v.ev.PullRequest.Head)
+	var wayOut string
+	switch {
+	case v.res.Action != ActionWait && asked:
+		// The deadline: nothing more is tried for this head.
+		wayOut = "The gate asked Dependabot to rebase this pull request, and this head stayed. " +
+			"Ask Dependabot to rebase it again, or look at what the merge would give and merge by hand. The gate does not look at this head again."
+	case v.res.Action != ActionWait:
+		wayOut = "Ask Dependabot to rebase the pull request, or look at what the merge would give and merge by hand. " +
+			"The gate asks nobody once the deadline has passed, and does not look at this head again."
+	case asked:
 		wayOut = "The gate has asked Dependabot to rebase this pull request, in a comment of its own from the owner's token, and the new head gets a run of its own. " +
 			"Dependabot does not rebuild a pull request that is older than 30 days or that somebody else pushed to: " +
 			"if this head stays, look at what the merge would give and merge by hand. The gate asks once for a head."
+	default:
+		wayOut = "Dependabot rebuilds such a pull request by itself when the two changes conflict, and the new head gets a run of its own. " +
+			"If it has not, ask Dependabot to rebase the pull request, or look at what the merge would give and merge by hand. " +
+			"The gate did not ask Dependabot for this head: the repository gives it no token to ask with, the pull request changed under this run, " +
+			"or the ask failed and the next run tries again."
 	}
 	return state + " Every fact below holds and " + modelSaid(v) + ", but the gate did not ask GitHub to merge: " + what +
 		". The facts are about this head on the base it had; a merge now would put it on another." + told + "\n" +
