@@ -188,8 +188,9 @@ advisory was reviewed. The comment still names the advisory, so the fix
 can be merged by hand. An image has no advisory source at all.
 
 Where a registry has no such clock (an Action release that is not
-immutable, most of all, and every gcr.io image: GCR dates the upload of
-a manifest, not the moment a tag was pointed at it), the age runs from
+immutable, most of all, every gcr.io image, since GCR dates the upload of
+a manifest and not the moment a tag was pointed at it, and every ghcr.io
+image, which gives no time at all), the age runs from
 the gate's first evaluation of the pin, not from the day the pull request
 was opened: Dependabot rewrites a grouped pull request in place, and a
 version it adds today is new today. A rebase keeps the pin's time;
@@ -214,7 +215,7 @@ no age and is not held up.
 | Go modules | `golang.org/x/mod/modfile` on base and head `go.mod`; `go.sum` lines by exact shape; only `require` lines and the `go` line change, and no requirement is removed | `go mod download -json` in an empty module, checksum database on | index.golang.org | the module zips, from proxy.golang.org, checked against the `go.sum` hash |
 | npm | `npm ls --package-lock-only --ignore-scripts --offline` at base and head; lockfile v2 and v3 only; every lock entry has only the members npm writes, and a new version replaces one old version at the same lock paths and is not marked as bringing an `npm-shrinkwrap.json` | lock `integrity` equals the registry's and the downloaded bytes | registry `time[version]` | the tarballs, whose `package.json`, `binding.gyp` and `.gypi` files are also checked for install steps: npm's NoRegress holds only once they were, or where the repository turns install scripts off |
 | GitHub Actions | changed lines must be tag pin lines in a workflow (`uses: owner/repo@vX.Y.Z`) and the `actions.lock` entries that record them (lock schema `v0.0.3`), each tag line through its own workflow's list in the lock; or the commit pin line of the owner's own reusable workflow (`uses: owner/repo/.github/workflows/<file>.yml@<40 hex> # vX.Y.Z`). A tag pin line of the owner's own action is read like any tag pin, and its lock entry must record the IDs the policy has | the tag resolves to the pinned commit; repository and owner IDs unchanged | the release's `published_at` when the release is immutable; not asked for an own workflow or action | the action repository's tarball, `dist/` included, for an action that runs its repository's own files (`using: nodeNN` or `composite` where the workflows use it from); nothing of an own workflow or action |
-| Docker | changed lines must be `FROM` lines that name an official Docker Hub image by its bare name (`golang`) or a gcr.io image, differing only in tag and digest | the registry resolves the tag to the new digest now | Docker Hub `tag_last_pushed`; for a gcr.io image the gate's first evaluation of the pin | nothing |
+| Docker | changed lines must be `FROM` lines that name an official Docker Hub image by its bare name (`golang`), or a gcr.io or ghcr.io image by its full name, differing only in tag and digest | the registry resolves the tag to the new digest now | Docker Hub `tag_last_pushed`; for a gcr.io or ghcr.io image the gate's first evaluation of the pin | nothing |
 
 Limits that send real pull requests to a person:
 
@@ -242,9 +243,10 @@ Limits that send real pull requests to a person:
   can run other actions of its repository, so when one is used every
   `action.yml` of the repository is held to this.
 - Docker images merge only from the list, and only when written as an
-  official Docker Hub image by its bare name or as a gcr.io image. Any
-  other spelling (`library/golang`, `grafana/grafana`, another registry)
-  is not read, whatever the list says.
+  official Docker Hub image by its bare name or as a gcr.io or ghcr.io
+  image by its full name. Any other spelling (`library/golang`,
+  `grafana/grafana`, another registry) is not read, whatever the list
+  says.
 - A Go update that removes a requirement (a move from `example.com/m/v2`
   to `/v3` does) or changes the `toolchain` line.
 - An npm update whose tarball adds, changes or drops an install script, a
@@ -370,9 +372,10 @@ dependency the repository does not declare itself (one that a parent
 pulls in) needs no entry. An entry ending in `/` is a
 namespace; any other entry is a name and everything below it. Matching is
 exact and case-sensitive, with no wildcards. A Docker entry is matched
-against `docker.io/library/<name>` for an official image and
-`gcr.io/<repository>` for a gcr.io image; no other image is read, so an
-entry for one (`docker.io/your-org/`) never matches.
+against `docker.io/library/<name>` for an official image, and against
+the name as written for a gcr.io or ghcr.io image
+(`gcr.io/<repository>`, `ghcr.io/<owner>/<name>`); no other image is
+read, so an entry for one (`docker.io/your-org/`) never matches.
 
 To list a publisher, add the entry to `defaults.json` and to the block in
 section 5 of [the spec](docs/v0.2-spec.md) (a test holds the two
@@ -388,7 +391,9 @@ private repository uses.
                  "github.com/microsoft/", "github.com/microsoftgraph/",
                  "go.opentelemetry.io/"],
   "github_actions": ["actions/", "github/", "docker/", "astral-sh/"],
-  "docker": ["docker.io/library/", "gcr.io/distroless/"],
+  "docker": ["docker.io/library/", "gcr.io/distroless/",
+               "ghcr.io/astral-sh/", "ghcr.io/zizmorcore/", "ghcr.io/opentofu/",
+               "ghcr.io/terraform-linters/", "ghcr.io/google/osv-scanner"],
   "npm": ["tailwindcss", "@tailwindcss/"]
 }
 ```
@@ -592,8 +597,8 @@ and it then gets no status, comment or notification.
 - Who may push to `dependabot/` branches beyond what GitHub's rules say:
   the ruleset's bypass list is not visible to the gate.
 - A wrong answer from a source the gate trusts: the Go checksum database
-  and index, the npm registry, Docker Hub, GCR, GitHub's API and its
-  Advisory Database.
+  and index, the npm registry, Docker Hub, GCR, ghcr.io, GitHub's API
+  and its Advisory Database.
 
 ## Trust boundaries
 

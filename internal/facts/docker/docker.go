@@ -49,7 +49,7 @@ func (g *Gatherer) Gather(ctx context.Context, in facts.Input) (facts.Result, er
 	// one would let an answer choose the next host.
 	client := *in.HTTP
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	a := &asker{client: &client, sleep: g.sleep, hubTokens: map[string]string{}, gcrLists: map[string]gcrList{}}
+	a := &asker{client: &client, sleep: g.sleep, hubTokens: map[string]string{}, ghcrTokens: map[string]string{}, gcrLists: map[string]gcrList{}}
 	if a.sleep == nil {
 		a.sleep = sleepCtx
 	}

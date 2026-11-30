@@ -24,10 +24,14 @@ func liveDigest(t *testing.T, registry, repo, tag string) string {
 	t.Helper()
 	client := &http.Client{Timeout: time.Minute}
 	host, bearer := registry, ""
-	if registry == "docker.io" {
-		host = "registry-1.docker.io"
-		q := url.Values{"service": {"registry.docker.io"}, "scope": {"repository:" + repo + ":pull"}}
-		resp, err := client.Get("https://auth.docker.io/token?" + q.Encode())
+	if registry == "docker.io" || registry == "ghcr.io" {
+		tokenURL, service := "https://ghcr.io/token", "ghcr.io"
+		if registry == "docker.io" {
+			host = "registry-1.docker.io"
+			tokenURL, service = "https://auth.docker.io/token", "registry.docker.io"
+		}
+		q := url.Values{"service": {service}, "scope": {"repository:" + repo + ":pull"}}
+		resp, err := client.Get(tokenURL + "?" + q.Encode())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -80,6 +84,8 @@ func TestLive(t *testing.T) {
 		{"node", "docker.io", "library/node", "lts-bookworm-slim", true},
 		{"gcr.io/distroless/static-debian13", "gcr.io", "distroless/static-debian13", "nonroot", true},
 		{"gcr.io/distroless/static-debian12", "gcr.io", "distroless/static-debian12", "nonroot", false},
+		{"ghcr.io/astral-sh/uv", "ghcr.io", "astral-sh/uv", "latest", true},
+		{"ghcr.io/zizmorcore/zizmor", "ghcr.io", "zizmorcore/zizmor", "latest", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.written+":"+tc.tag, func(t *testing.T) {
@@ -113,6 +119,12 @@ func TestLive(t *testing.T) {
 				// GCR dates the manifest, not the tag: no time, and the
 				// upload in the value (spec section 11, amendment 49).
 				if u.FirstSeen.Known() || u.FirstSeen.Unavailable || u.FirstSeen.Source == "" || !strings.Contains(u.FirstSeen.Value, "dates the upload of the pinned manifest (20") {
+					t.Errorf("FirstSeen: %+v", u.FirstSeen)
+				}
+			} else if tc.registry == "ghcr.io" {
+				// ghcr.io has no time for a tag (spec section 11, amendment
+				// 83): no time, and the registry as the source.
+				if u.FirstSeen.Known() || u.FirstSeen.Unavailable || u.FirstSeen.Source == "" || !strings.Contains(u.FirstSeen.Value, "ghcr.io gives no time for a tag") {
 					t.Errorf("FirstSeen: %+v", u.FirstSeen)
 				}
 			} else if !u.FirstSeen.Known() || u.FirstSeen.Time.After(now.Add(5*time.Minute)) || u.FirstSeen.Time.Before(now.AddDate(-3, 0, 0)) {
