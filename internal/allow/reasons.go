@@ -198,7 +198,7 @@ var reasonTable = []reasonText{
 		"A major update of a name that is not on the list, and that the repository's own manifest does not show to be a dependency of a dependency.",
 		listIt},
 	{ReasonMajorOwn, Person,
-		"A major update of one of the gate owner's own workflows or actions. Nothing of it was read and the pull request does not run the new version: a major is how its owner says that the callers may have to change with it.",
+		"A major update of one of the gate owner's own workflows or actions. Nothing of it was read: a major is how its owner says that the callers may have to change with it.",
 		byHand},
 	{ReasonFirstSeenUnknown, Person,
 		"When the new version became public could not be established by a clock its publisher cannot set.",

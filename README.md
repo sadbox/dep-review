@@ -140,7 +140,7 @@ from the pull request's title, body, labels or Dependabot's metadata:
 | FirstSeen | when the version became public, by a clock the publisher cannot set; where the registry has none, when the gate first evaluated that exact pin (name, version and hash) on the pull request, which its comment remembers |
 | NameCreated | when the package name first appeared (new names only) |
 | Clean | still published; not retracted, yanked or deprecated; no malware advisory; no advisory on `to` that `from` did not have (an action used from a directory, `owner/repo/path`, is asked about under the repository's name and its own; an own workflow or action needs no published release) |
-| NoRegress | no new or changed install script; npm: in the tarball the install scripts (each hook's command as written), `gypfile` and `binding.gyp` beside every `package.json`, and every `.gypi` file, are the old tarball's, none new, changed or gone, while the other files those commands and a `binding.gyp` run are not compared, since the model reads them (none of this is asked where the repository turns install scripts off, see below); provenance not lost; Actions: the new commit descends from the old one, is on the default branch or `releases/v<major>` (an own workflow: the default branch only), and is what the tag resolves to |
+| NoRegress | no new or changed install script; npm: in the tarball the install scripts (each hook's command as written), `gypfile` and `binding.gyp` beside every `package.json`, and every `.gypi` file, are the old tarball's, none new, changed or gone, while the other files those commands and a `binding.gyp` run are not compared, since the model reads them (none of this is asked where the repository turns install scripts off, see below); provenance not lost; Actions: the new commit descends from the old one, is on the default branch or `releases/v<major>` (an own workflow or action: the default branch only), and is what the tag resolves to |
 | SecurityFix | GitHub's Advisory Database has a reviewed advisory that affects `from`, not `to`, and names `to` as first patched version (Go and npm only: never an image, and never an action, whose tag can be moved after the advisory was reviewed) |
 | Own | Actions only: the update moves the commit pin of a reusable workflow, or the tag pin of an action that `actions.lock` records, in one of the gate owner's own repositories (`own_workflows`) |
 | Read | how much of the changed code the model was shown and answered for: full, partial, none, refused, or not applicable (Docker, and an own workflow or action). Two artifacts that hold the same files are full with no model asked, and the comment says so |
@@ -241,7 +241,10 @@ Limits that send real pull requests to a person:
   quoted keys, anchors, aliases or second document); a file that says it
   any other way, or no file, goes to a person too. A composite action
   can run other actions of its repository, so when one is used every
-  `action.yml` of the repository is held to this.
+  `action.yml` of the repository is held to this. None of this is looked
+  at for the owner's own action: nothing of it is fetched, its
+  `action.yml` included, so one that runs an image merges like any other
+  of the owner's (next section).
 - Docker images merge only from the list, and only when written as an
   official Docker Hub image by its bare name or as a gcr.io or ghcr.io
   image by its full name. Any other spelling (`library/golang`,
@@ -370,7 +373,8 @@ The list names the publishers whose major updates and new packages may
 merge, and the only Docker images that may. A major update of a
 dependency the repository does not declare itself (one that a parent
 pulls in) needs no entry. An entry ending in `/` is a
-namespace; any other entry is a name and everything below it. Matching is
+namespace; any other entry is a name and everything below it (for an
+image the name alone: what is below an image's name is another image). Matching is
 exact and case-sensitive, with no wildcards. A Docker entry is matched
 against `docker.io/library/<name>` for an official image, and against
 the name as written for a gcr.io or ghcr.io image

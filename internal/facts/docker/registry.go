@@ -22,8 +22,8 @@ import (
 // the tag was last pushed, and on GCR whether the manifest is marked
 // deprecated and when it was uploaded, which is shown and is no
 // first-seen time. ghcr.io is asked for the digest and nothing else: it
-// has no time for a tag and no deprecation mark that a client without
-// credentials can read (spec section 11, amendment 83). It never
+// has no time for a tag and no deprecation mark (spec section 11,
+// amendment 83). It never
 // downloads a manifest body, a config, a layer or any other blob.
 //
 // Every URL is one of a fixed few, built here from parts that passed
@@ -309,12 +309,16 @@ func (a *asker) ask(ctx context.Context, c change) (registryFacts, error) {
 		f.firstSeen, err = a.hubFirstSeen(ctx, c.image.repo, c.toTag, c.toDigest)
 		return f, err
 	case "ghcr.io":
-		// Nothing more is asked. When a tag was pushed is in GitHub's
-		// packages API, which wants credentials for another owner's
-		// package, and the registry itself says nothing of it. So the fact
-		// is unknown, with the registry as its Source, and the publish job
-		// dates the pin from its own first evaluation of it, as it does a
-		// GCR image (spec section 11, amendments 38 and 83).
+		// Nothing more is asked, because nothing says when the tag was
+		// pointed at this digest. The registry has no time at all. GitHub's
+		// packages API dates a package version (created_at, updated_at),
+		// which is a manifest, and lists that version's tags with no time
+		// of their own; it also wants credentials for another owner's
+		// package. A version's date is no more a first-seen time than
+		// GCR's upload time is (amendment 49). So the fact is unknown, with
+		// the registry as its Source, and the publish job dates the pin
+		// from its own first evaluation of it, as it does a GCR image (spec
+		// section 11, amendments 38 and 83).
 		f.clean = allow.Yes(served+"; ghcr.io has no deprecation mark to read, and no advisory source covers container images", source)
 		f.firstSeen = unknownTime("ghcr.io gives no time for a tag to a client without credentials", source)
 		return f, nil

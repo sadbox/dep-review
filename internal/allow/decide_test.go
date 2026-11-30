@@ -1665,6 +1665,37 @@ func TestScriptsOffChanged(t *testing.T) {
 	wantOutcome(t, ScriptsOffChanged(Decision{Outcome: Merge}, t0), Person, ReasonScriptsOffDeadline)
 }
 
+// A Docker entry that is a name is one image: what is below an image's
+// name is another image (spec section 11, amendment 83). Everywhere else
+// a name entry also matches what is below it, and a namespace entry is
+// the same in every ecosystem.
+func TestListedImageNameIsExact(t *testing.T) {
+	p := Policy{Listed: map[string][]string{
+		Docker:    {"ghcr.io/google/osv-scanner", "ghcr.io/astral-sh/"},
+		GoModules: {"cloud.google.com/go"},
+		NPM:       {"tailwindcss"},
+	}}
+	for _, tc := range []struct {
+		ecosystem, name string
+		want            bool
+	}{
+		{Docker, "ghcr.io/google/osv-scanner", true},
+		{Docker, "ghcr.io/google/osv-scanner/other", false},
+		{Docker, "ghcr.io/google/osv-scanner/a/b", false},
+		{Docker, "ghcr.io/google/osv-scanner-action", false},
+		{Docker, "ghcr.io/google/osv", false},
+		{Docker, "ghcr.io/google", false},
+		{Docker, "ghcr.io/astral-sh/uv", true},
+		{Docker, "ghcr.io/astral-sh/uv/extra", true},
+		{GoModules, "cloud.google.com/go/storage", true},
+		{NPM, "tailwindcss/plugin", true},
+	} {
+		if got := Listed(p, tc.ecosystem, tc.name); got != tc.want {
+			t.Errorf("Listed(%s, %q) = %v, want %v", tc.ecosystem, tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestListed(t *testing.T) {
 	p := testPolicy()
 	tests := []struct {

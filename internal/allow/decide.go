@@ -16,20 +16,28 @@ import (
 // "cloud.google.com/gopher"; "tailwindcss" never matches
 // "tailwindcss-extra"). Matching is byte for byte and case-sensitive, with
 // no wildcards: a name that differs only in case is not listed.
+//
+// An image is the exception to "everything below it". What is below a Go
+// module or an npm package is part of it; what is below an image's name
+// is another image, which nobody listed. So a Docker entry that is a name
+// matches that image alone ("ghcr.io/google/osv-scanner" never matches
+// "ghcr.io/google/osv-scanner/other"; spec section 11, amendment 83). A
+// namespace entry is the same in every ecosystem.
 func Listed(p Policy, ecosystem, name string) bool {
 	if name == "" {
 		return false
 	}
 	for _, entry := range p.Listed[ecosystem] {
-		if entryMatches(entry, name) {
+		if entryMatches(entry, name, ecosystem != Docker) {
 			return true
 		}
 	}
 	return false
 }
 
-// entryMatches is the rule for one list entry (see Listed).
-func entryMatches(entry, name string) bool {
+// entryMatches is the rule for one list entry (see Listed). below says
+// whether an entry that is a name also matches the names below it.
+func entryMatches(entry, name string, below bool) bool {
 	// An empty entry or one that starts at a boundary would be a prefix
 	// of names it was never meant for. internal/config rejects both; this
 	// is the same answer for a Policy built by hand.
@@ -39,7 +47,7 @@ func entryMatches(entry, name string) bool {
 	if strings.HasSuffix(entry, "/") {
 		return len(name) > len(entry) && strings.HasPrefix(name, entry)
 	}
-	return name == entry || strings.HasPrefix(name, entry+"/")
+	return name == entry || (below && strings.HasPrefix(name, entry+"/"))
 }
 
 // Decide answers what to do with a pull request (docs/v0.2-spec.md,

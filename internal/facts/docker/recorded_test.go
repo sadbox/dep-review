@@ -29,6 +29,11 @@ const (
 	debian12Nonroot    = "sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab"
 	debian13NonrootOld = "sha256:aafe993665bf6200db38a02c11a9351e782a84b6a45e7f33b6695638c88e3931"
 	debian13Nonroot    = "sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5"
+	// ghcr.io/astral-sh/uv, recorded on 2026-11-30 (the other exchanges
+	// are a week older; the test's clock is theirs, and nothing of
+	// ghcr.io's answers carries a time).
+	uv0138  = "sha256:5cc1805e2426484abca4ad46ea783bab281fdb225fd82d8ce6d66a81254bac85"
+	uv01310 = "sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f"
 	// No image has this digest.
 	madeUpDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 
@@ -307,6 +312,36 @@ var recordedCases = []recordedCase{
 		decisions: []decisionAt{{now: recordedAtRFC3339, outcome: allow.Person,
 			reasons: []allow.Reason{allow.ReasonNotBound, allow.ReasonNotClean, allow.ReasonFirstSeenUnknown}}},
 	},
+	{
+		// ghcr.io gives a token and a digest and no time (spec section 11,
+		// amendment 83): the pin waits 72 h from the gate's first
+		// evaluation of it.
+		name: "ghcr.io version bump",
+		files: []facts.File{dockerfile("tools/Dockerfile",
+			"FROM ghcr.io/astral-sh/uv:0.13.8@"+uv0138+" AS uv\n",
+			"FROM ghcr.io/astral-sh/uv:0.13.10@"+uv01310+" AS uv\n")},
+		updates: []string{
+			"ghcr.io/astral-sh/uv 0.13.8@5cc1805e2426 -> 0.13.10@a3ea1357342c: listed=yes known=yes new=no increase=yes major=no bound=yes clean=yes noregress=yes securityfix=no superseded=no firstseen=unknown",
+		},
+		decisions: []decisionAt{
+			{now: recordedAtRFC3339, outcome: allow.Person, reasons: []allow.Reason{allow.ReasonFirstSeenUnknown}},
+			{evaluated: recordedAtRFC3339, now: recordedAtRFC3339, outcome: allow.Wait, reasons: []allow.Reason{allow.ReasonAge}, notBefore: "2026-11-26T04:00:00Z"},
+			{evaluated: recordedAtRFC3339, now: "2026-11-26T03:59:59Z", outcome: allow.Wait, reasons: []allow.Reason{allow.ReasonAge}, notBefore: "2026-11-26T04:00:00Z"},
+			{evaluated: recordedAtRFC3339, now: "2026-11-26T04:00:00Z", outcome: allow.Merge},
+		},
+	},
+	{
+		// ghcr.io/astral-sh/uv:0.13.999 did not exist when this was recorded.
+		name: "ghcr.io tag the registry does not have",
+		files: []facts.File{dockerfile("tools/Dockerfile",
+			"FROM ghcr.io/astral-sh/uv:0.13.10@"+uv01310+" AS uv\n",
+			"FROM ghcr.io/astral-sh/uv:0.13.999@"+madeUpDigest+" AS uv\n")},
+		updates: []string{
+			"ghcr.io/astral-sh/uv 0.13.10@a3ea1357342c -> 0.13.999@000000000000: listed=yes known=yes new=no increase=yes major=no bound=no clean=no noregress=yes securityfix=no superseded=ungathered firstseen=unknown",
+		},
+		decisions: []decisionAt{{now: recordedAtRFC3339, outcome: allow.Person,
+			reasons: []allow.Reason{allow.ReasonNotBound, allow.ReasonNotClean, allow.ReasonFirstSeenUnknown}}},
+	},
 }
 
 func TestRecorded(t *testing.T) {
@@ -369,10 +404,12 @@ func TestRecorded(t *testing.T) {
 				ok := false
 				switch {
 				case strings.HasPrefix(rawURL, "https://auth.docker.io/token?"),
+					strings.HasPrefix(rawURL, "https://ghcr.io/token?"),
 					strings.HasPrefix(rawURL, "https://hub.docker.com/v2/repositories/"),
 					strings.HasPrefix(rawURL, "https://gcr.io/v2/") && strings.HasSuffix(rawURL, "/tags/list"):
 					ok = method == http.MethodGet
 				case strings.HasPrefix(rawURL, "https://registry-1.docker.io/v2/") && strings.Contains(rawURL, "/manifests/"),
+					strings.HasPrefix(rawURL, "https://ghcr.io/v2/") && strings.Contains(rawURL, "/manifests/"),
 					strings.HasPrefix(rawURL, "https://gcr.io/v2/") && strings.Contains(rawURL, "/manifests/"):
 					ok = method == http.MethodHead
 				}

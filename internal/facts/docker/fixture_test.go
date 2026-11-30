@@ -28,7 +28,7 @@ import (
 //   - of the headers, Content-Type and Docker-Content-Digest (the others
 //     carry the recorder's IP address, cookies and trace IDs);
 //   - no body of an answer that is not a 200;
-//   - a placeholder for the pull token;
+//   - a placeholder for the pull token, Docker Hub's and ghcr.io's;
 //   - of Docker Hub's tag document, the three fields that are read;
 //   - of GCR's tag list (megabytes), the manifests that carry a tag or a
 //     digest the test cases name.
@@ -114,6 +114,7 @@ var recordedHosts = map[string]bool{
 	"registry-1.docker.io": true,
 	"hub.docker.com":       true,
 	"gcr.io":               true,
+	"ghcr.io":              true,
 }
 
 func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -160,6 +161,14 @@ func (r *recorder) RoundTrip(req *http.Request) (*http.Response, error) {
 func (r *recorder) keep(u *url.URL, body []byte) (kept json.RawMessage, note string, err error) {
 	switch u.Host {
 	case "auth.docker.io":
+		return json.RawMessage(`{"token": "recorded-anonymous-token"}`), "the pull token is replaced by a placeholder", nil
+
+	case "ghcr.io":
+		// The one GET the gatherer makes there is for the token; a
+		// manifest is asked for with HEAD and has no body.
+		if u.Path != "/token" {
+			return nil, "", fmt.Errorf("a GET to ghcr.io that is not for the token: %s", u.Path)
+		}
 		return json.RawMessage(`{"token": "recorded-anonymous-token"}`), "the pull token is replaced by a placeholder", nil
 
 	case "hub.docker.com":

@@ -108,11 +108,54 @@ func TestOwnActionPin(t *testing.T) {
 		})
 	}
 
-	// A third party's action beside it is read and aged as it would be
-	// alone.
-	grouped := append(setupGoBump(t), ownBump(ownLint, ownV123, "v1.2.3", ownV130, "v1.3.0")...)
-	if pins, problem := readChangeSet(grouped, ownPolicy()); problem != "" || len(pins) != 2 || !pins[0].own || pins[1].own {
+	// A third party's action that moves in the same lockfile and the same
+	// workflow is read and aged as it would be alone: only the own
+	// repository's entry makes an own pin.
+	grouped := ownAndThirdPartyBump()
+	pins, problem = readChangeSet(grouped, ownPolicy())
+	if problem != "" || len(pins) != 2 || pins[0].name != ownRepo || !pins[0].own || pins[1].name != "octo-org/tool" || pins[1].own {
 		t.Errorf("grouped with a third party's action: pins %+v, problem %q", pins, problem)
+	}
+	res := Changes(grouped, ownPolicy())
+	if !res.Shape.Holds() || len(res.Updates) != 2 || !res.Updates[0].Own.Holds() || res.Updates[1].Own != (allow.Fact{}) {
+		t.Errorf("grouped with a third party's action: %+v", res)
+	}
+	// Without the list neither is own.
+	if res := Changes(grouped, testPolicy()); !res.Shape.Holds() || len(res.Updates) != 2 || res.Updates[0].Own != (allow.Fact{}) || res.Updates[1].Own != (allow.Fact{}) {
+		t.Errorf("grouped, no own list: %+v", res)
+	}
+}
+
+// ownAndThirdPartyBump is one pull request that moves two actions used
+// by one workflow, an own repository's and a third party's: two tag
+// lines, and both entries of one actions.lock.
+func ownAndThirdPartyBump() []facts.File {
+	lock := func(ownTag, ownCommit, toolTag, toolCommit string) string {
+		return fmt.Sprintf(`version: 'v0.0.3'
+workflows:
+    '.github/workflows/ci.yml':
+        - '%[1]s@%[2]s'
+        - 'octo-org/tool@%[4]s'
+dependencies:
+    '%[1]s@%[2]s':
+        ref: '%[2]s'
+        commit: 'sha1-%[3]s'
+        owner_id: %[6]d
+        repo_id: %[7]d
+    'octo-org/tool@%[4]s':
+        ref: '%[4]s'
+        commit: 'sha1-%[5]s'
+        owner_id: 501
+        repo_id: 502
+`, ownRepo, ownTag, ownCommit, toolTag, toolCommit, ownOwnerID, ownRepoID)
+	}
+	workflow := func(ownTag, toolTag string) string {
+		return "jobs:\n  build:\n    steps:\n      - uses: " + ownRepo + "/report@" + ownTag + "\n      - uses: octo-org/tool@" + toolTag + "\n"
+	}
+	const toolOld, toolNew = "00000000000000000000000000000000000000a1", "00000000000000000000000000000000000000a2"
+	return []facts.File{
+		file(lockPath, lock("v1.2.3", ownV123, "v2.0.0", toolOld), lock("v1.3.0", ownV130, "v2.0.1", toolNew)),
+		file(ciPath, workflow("v1.2.3", "v2.0.0"), workflow("v1.3.0", "v2.0.1")),
 	}
 }
 

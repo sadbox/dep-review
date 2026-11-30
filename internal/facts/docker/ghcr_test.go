@@ -104,8 +104,10 @@ func TestGHCRListed(t *testing.T) {
 		{"opentofu/opentofu", true},
 		{"terraform-linters/tflint", true},
 		{"google/osv-scanner", true},
-		// One image of a publisher with many is listed by its own name.
+		// One image of a publisher with many is listed by its own name,
+		// and that is one image: not one beside it, not one below it.
 		{"google/osv-scanner-action", false},
+		{"google/osv-scanner/other", false},
 		{"google/something-else", false},
 		{"example/app", false},
 		{"astral-sh-evil/uv", false},
