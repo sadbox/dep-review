@@ -96,7 +96,9 @@ the `go` line of `go.mod`.
   - `review` and `reread` hold `id-token: write` and nothing else. The model gets text in a request
     and has no tools.
   - `publish` alone has the gate app's token, a secret or an environment. It asks no model and puts
-    no untrusted text in a shell.
+    no untrusted text in a shell. The rebase token, where a repository has one, is a user's: one step
+    gets it under its own name, for the one comment that asks Dependabot to rebase a held pull
+    request, and it is never `GH_TOKEN`.
   - No `${{ }}` expression stands inside a `run:` script: a value reaches a shell through `env:`.
   - `TestNoContainers` fails on the words docker, podman, gvisor, runsc and sandbox anywhere in the
     file, a comment included.

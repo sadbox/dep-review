@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -221,11 +222,21 @@ func Act(ctx context.Context, cfg Config, ev Evaluation) (Result, error) {
 		if mk.HeldSince.IsZero() {
 			mk.HeldSince = ev.now
 		}
+		// Dependabot rebuilds a pull request by itself only when the two
+		// changes conflict, so it is asked: once for a head, by the first
+		// run that holds it, where the repository gives the gate a user's
+		// token to ask with (spec section 11, amendment 84). The ask
+		// changes nothing here. This head still waits, and what Dependabot
+		// pushes is another head with a run of its own. An ask that failed
+		// is returned like a notification that failed, after the comment
+		// and the status, and the next run that holds the head asks again.
+		notifyErr = errors.Join(notifyErr, askRebaseOnce(ctx, cfg, &mk.AskedRebase, pr.Number, pr.Head))
 		// A security fix would have merged on the fast path, so its owner
 		// is told at once; any other once Dependabot has had a day to
 		// rebuild it (spec section 11, amendment 78).
 		if fix := securityFix(ev.Facts); fix || (cfg.Scheduled && !ev.now.Before(mk.HeldSince.Add(heldNoticeAfter))) {
-			notifyErr = errors.Join(notifyErr, notifyOnce(ctx, cfg, &mk.NotifiedHeld, pr.Head, heldMessage(cfg, pr.Number, res.Note, fix)))
+			asked := slices.Contains(mk.AskedRebase, pr.Head)
+			notifyErr = errors.Join(notifyErr, notifyOnce(ctx, cfg, &mk.NotifiedHeld, pr.Head, heldMessage(cfg, pr.Number, res.Note, fix, asked)))
 		}
 	}
 

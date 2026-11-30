@@ -57,6 +57,10 @@ type Config struct {
 	// Notifier is told when a pull request needs a person. Nil turns
 	// notifications off.
 	Notifier Notifier
+	// Rebaser asks Dependabot to rebuild a pull request whose merge the
+	// gate holds (spec section 11, amendment 84). Nil: nobody is asked, and
+	// a held merge waits for Dependabot or a person as it did before.
+	Rebaser Rebaser
 	// RunURL is this workflow run, built by the caller from validated
 	// values, or "". It is the status's target and a link in the comment
 	// and in a notification about the run itself.

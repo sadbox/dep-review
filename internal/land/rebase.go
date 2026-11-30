@@ -1,0 +1,79 @@
+package land
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/sadbox/dep-review/internal/gh"
+)
+
+// rebaseCommand is the whole comment that has Dependabot rebuild a pull
+// request on the default branch as it is now. It is a constant: nothing
+// of a pull request, a dependency or a registry is ever put into it.
+//
+// A comment by the gate's app must never hold it. Dependabot would not
+// take it from an app (it answers "only users with push access can use
+// that command", to an app that merges in the repository too), and a
+// comment that held it would read as a command to anyone looking.
+const rebaseCommand = "@dependabot rebase"
+
+// Rebaser asks Dependabot to rebuild a pull request whose merge the gate
+// holds because the default branch changed one of its files (spec section
+// 11, amendment 84). Dependabot takes its commands from a user who can
+// push to the repository and from nobody else, so an implementation is
+// not the gate app's client.
+type Rebaser interface {
+	// AskRebase posts Dependabot's rebase command on pull request number
+	// of repo, and nothing else. An error means it was not posted.
+	AskRebase(ctx context.Context, repo string, number int) error
+}
+
+// UserRebaser is the Rebaser of a repository whose owner gave the gate a
+// token of their own for this one thing. The token is a user's, and the
+// one request made with it is the comment: it is not the client the gate
+// reads, comments, sets statuses or merges with, and nothing else is ever
+// asked of GitHub with it.
+type UserRebaser struct {
+	// GitHub is a client with the user's token.
+	GitHub *gh.Client
+}
+
+// NewUserRebaser returns the Rebaser for a user's token.
+func NewUserRebaser(token string) *UserRebaser {
+	return &UserRebaser{GitHub: gh.New(token)}
+}
+
+// AskRebase implements Rebaser.
+func (r *UserRebaser) AskRebase(ctx context.Context, repo string, number int) error {
+	if r == nil || r.GitHub == nil {
+		return errors.New("land: no client to ask Dependabot with")
+	}
+	if !gh.ValidRepo(repo) || number < 1 {
+		return fmt.Errorf("land: %.100q#%d is not a pull request", repo, number)
+	}
+	return r.GitHub.Post(ctx, fmt.Sprintf("repos/%s/issues/%d/comments", repo, number), map[string]string{"body": rebaseCommand}, nil)
+}
+
+// askRebaseOnce asks Dependabot to rebase pull request number unless
+// asked, a list the gate's comment keeps, has head already, and adds head
+// once the comment is posted. Dependabot answers a command with a new
+// head, which gets a run of its own, so a head is asked for once: a
+// second command for a head it did not rebuild would get the same answer.
+//
+// An ask that failed is an error and is not remembered: the next run that
+// holds the head asks again. With no Rebaser nobody is asked and nothing
+// is remembered, so a repository that is given a token later asks then.
+func askRebaseOnce(ctx context.Context, cfg Config, asked *[]string, number int, head string) error {
+	if cfg.Rebaser == nil || slices.Contains(*asked, head) {
+		return nil
+	}
+	if err := cfg.Rebaser.AskRebase(ctx, cfg.Repo, number); err != nil {
+		return fmt.Errorf("land: ask Dependabot to rebase: %w", err)
+	}
+	if *asked = append(*asked, head); len(*asked) > maxNotified {
+		*asked = (*asked)[len(*asked)-maxNotified:]
+	}
+	return nil
+}

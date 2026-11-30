@@ -17,7 +17,11 @@
 #   - publish: the ONLY job with the gate app's token (environment
 #     `dep-review`, default branch only). No model, and no untrusted text
 #     in any shell. It decides from the facts (internal/allow) and merges
-#     only the head commit the facts name. The facts are believed only as
+#     only the head commit the facts name. It is also the only job with
+#     the rebase token, where a repository has one: a user's token, in the
+#     same environment, that one step is given for one request, the
+#     comment that asks Dependabot to rebase a pull request whose merge
+#     the gate holds. It is never GH_TOKEN. The facts are believed only as
 #     far as the identity proof goes: classify's on an event, and on a
 #     schedule, where refresh both classifies and reads untrusted input,
 #     the proof run again in this job. A verdict is believed only from a
@@ -65,9 +69,10 @@ on:
     # Declared so callers pass these and nothing else (no `secrets: inherit`).
     # publish runs in the caller's `dep-review` environment, and an
     # environment secret of the same name takes precedence over a passed
-    # one, so the usual setup (all three as environment secrets) works with
-    # the pass-through in examples/dep-review.yaml; none is required at call
-    # time for that reason. publish fails without DEP_REVIEW_APP_KEY.
+    # one, so the usual setup (all of them as environment secrets) works
+    # with the pass-through in examples/dep-review.yaml; none is required
+    # at call time for that reason. publish fails without
+    # DEP_REVIEW_APP_KEY.
     secrets:
       DEP_REVIEW_APP_KEY:
         description: The gate app's private key (normally a `dep-review` environment secret).
@@ -77,6 +82,14 @@ on:
         required: false
       PUSHOVER_USER_KEY:
         description: Optional Pushover notifications.
+        required: false
+      DEP_REVIEW_REBASE_TOKEN:
+        description: >-
+          Optional. A token of a user who can push to the repository, with
+          which publish posts one comment (Dependabot's rebase command) on a
+          pull request whose merge it holds because the default branch
+          changed one of its files. Dependabot takes that command from a
+          user and from no app. Pull requests: write is all the token needs.
         required: false
 
 permissions: {}
@@ -707,6 +720,9 @@ jobs:
           DEP_REVIEW_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
           PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+          # A user's token, or empty: for the one comment that asks
+          # Dependabot to rebase a pull request the gate holds.
+          DEP_REVIEW_REBASE_TOKEN: ${{ secrets.DEP_REVIEW_REBASE_TOKEN }}
           # How the jobs before this one ended, for the report of a run
           # that could not decide.
           FETCH_RESULT: ${{ needs.fetch.result }}

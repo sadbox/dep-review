@@ -54,14 +54,19 @@ since the commit the pull request branches from. If that includes a file
 the pull request changes, it does not ask: the facts are about the head
 on the base it had, and two edits of one lock file can merge without a
 conflict into a lock nobody proposed. The pull request waits
-(`base_changed`). Dependabot usually rebuilds it within minutes, and the
-new head gets a run of its own; if not, the owner is told, once for the
-head: at once for a security fix, otherwise at the first scheduled run a
-day after the hold began. The notification names the file and the
-comment that has Dependabot rebase. At the wait deadline it needs a
-person (`base_changed_deadline`). A pull request
-that is only behind merges as it is. The gate never rebases, updates or
-comments to bring a pull request up to date.
+(`base_changed`). Dependabot rebuilds it by itself only when the two
+changes conflict. Where the repository gives the gate a rebase token
+(`DEP_REVIEW_REBASE_TOKEN`, step 9 below), the gate asks: one comment
+with Dependabot's rebase command, from that user's token, once for the
+head. Dependabot takes the command from a user and from no app, the
+gate's included. The new head gets a run of its own. If the head stays,
+the owner is told, once for the head: at once for a security fix,
+otherwise at the first scheduled run a day after the hold began. The
+notification names the file and the comment that has Dependabot rebase.
+At the wait deadline it needs a person (`base_changed_deadline`). A pull
+request that is only behind merges as it is. The gate never rebases or
+updates a branch itself: that would put a commit on it that is not
+Dependabot's.
 
 A run that cannot decide is not silent. When the fetch job leaves no
 facts, or deciding fails, publish still runs: it sets the status to
@@ -526,6 +531,15 @@ remember at all needs a person for good (`vetoes_forgotten`).
    unread. An owner with more than one rule changes each: every
    repository passes the ID of its own as `anthropic_federation_rule_id`.
 8. For npm, optionally turn install scripts off (next section).
+9. Optionally give the gate a rebase token: the `dep-review` environment
+   secret `DEP_REVIEW_REBASE_TOKEN`, passed like the others. It is a
+   token of a user who can push to the repository, for example a
+   fine-grained personal access token limited to the repositories the
+   gate runs in, with "Pull requests: Read and write" and nothing else.
+   The gate makes one request with it: the comment that asks Dependabot
+   to rebase a pull request whose merge it holds. Without it such a pull
+   request waits for a person. The token expires: an expired one fails
+   the gate's run whenever a merge is held, until it is replaced.
 
 ### npm: turning install scripts off
 
@@ -619,7 +633,9 @@ and it then gets no status, comment or notification.
   secret. review and reread hold only the OIDC token they exchange for a
   short-lived Claude token, and no access to the repository; the model
   gets text in a request and has no tools. publish alone holds the gate
-  app's token, in the `dep-review` environment, and parses no untrusted
+  app's token, and the rebase token where there is one (a user's, used
+  for one comment and nothing else), in the `dep-review` environment,
+  and parses no untrusted
   text in a shell.
 - **What a job can assert.** The model can only veto: no answer of its
   makes a decision more permissive than "no veto", and none takes back a

@@ -46,6 +46,9 @@ const (
 // is the only command that holds the gate app's token, which it takes
 // from GH_TOKEN, with the app's slug in DEP_REVIEW_APP_SLUG. On an
 // event's run FETCH_RESULT and REVIEW_RESULT are how those jobs ended.
+// DEP_REVIEW_REBASE_TOKEN, when set, is a user's token for one request:
+// the comment that asks Dependabot to rebase a pull request whose merge
+// the gate holds (spec section 11, amendment 84).
 func runPublish(args []string) error {
 	fl := newFlagSet("publish")
 	in := fl.String("in", "", "directory holding the artifacts, each in a directory of its name: classification, facts and verdicts from an event's run, or refreshed and reverdicts from a scheduled one (required)")
@@ -71,6 +74,7 @@ func runPublish(args []string) error {
 	if token, user := os.Getenv("PUSHOVER_APP_TOKEN"), os.Getenv("PUSHOVER_USER_KEY"); token != "" && user != "" {
 		cfg.Notifier = &land.Pushover{Token: token, User: user}
 	}
+	cfg.Rebaser = rebaser(os.Getenv("DEP_REVIEW_REBASE_TOKEN"))
 	ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
 	defer cancel()
 
@@ -84,6 +88,19 @@ func runPublish(args []string) error {
 		return publishRefreshed(ctx, cfg, *in, ignore)
 	}
 	return err
+}
+
+// rebaser is who asks Dependabot to rebase a pull request the gate holds:
+// a client with the user's token, or nobody when there is none. It is
+// never the app's token and never falls back to it: Dependabot takes the
+// command from a user only (spec section 11, amendment 84).
+func rebaser(token string) land.Rebaser {
+	if token == "" {
+		// A nil interface, not a nil *UserRebaser in one: land asks
+		// whoever is not nil.
+		return nil
+	}
+	return land.NewUserRebaser(token)
 }
 
 // decidable is one pull request's two files.

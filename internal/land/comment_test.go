@@ -254,6 +254,7 @@ func TestMarkerRoundTrip(t *testing.T) {
 		NotBefore: t0.Add(time.Hour), Deadline: t0.Add(48 * time.Hour),
 		Notified: []string{headB}, NotifiedFailed: []string{headA}, NotifiedUnread: []string{headA, headB},
 		NotifiedHeld: []string{headB}, HeldSince: t0.Add(-3 * time.Hour),
+		AskedRebase: []string{headA, headB},
 		Fingerprint: reviewer,
 		Cache: []cached{
 			{Key: keyA, Read: allow.ReadFull},
