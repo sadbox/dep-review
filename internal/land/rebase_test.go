@@ -334,6 +334,10 @@ func TestRebaseIsNotAskedForAPullRequestThatChanged(t *testing.T) {
 		"the head moved":       pullJSON(testPR, "open", headB, "main", "clean", false),
 		"it was closed":        pullJSON(testPR, "closed", headA, "main", "clean", false),
 		"its base was changed": pullJSON(testPR, "open", headA, "release", "clean", false),
+		// The pull request still targets main, and main is no longer the
+		// repository's default branch.
+		"the default branch was changed": strings.Replace(pullJSON(testPR, "open", headA, "main", "clean", false),
+			`"default_branch":"main"`, `"default_branch":"trunk"`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, r := newFake(t), &rebases{}
@@ -375,6 +379,76 @@ func TestRebaseIsNotAskedForAPullRequestThatChanged(t *testing.T) {
 	f.pulls = []string{`{"number":`}
 	if _, err := Act(context.Background(), cfg, ev); err == nil || !strings.Contains(err.Error(), "could not be read again") || len(r.asked) != 0 {
 		t.Errorf("error %v, asked %q", err, r.asked)
+	}
+}
+
+// A head that was asked for and stayed is a person's at the deadline: one
+// command in all, and a comment that says it was asked and promises no
+// more.
+func TestHeldToTheDeadlineAfterAnAsk(t *testing.T) {
+	f, r := newFake(t), &rebases{}
+	if res, err := heldRun(t, f, t0, headA, &recorder{}, r, false); err != nil || res.Action != ActionWait || len(r.asked) != 1 {
+		t.Fatalf("the first run: %+v, %v, asked %q", res, err, r.asked)
+	}
+	now := t0.Add(7 * 24 * time.Hour)
+	f.compare = compared(1, named("go.sum")...)
+	facts := goodFacts(t)
+	facts.GatheredAt = now.Add(-time.Minute)
+	cfg := f.config(now, &recorder{})
+	cfg.Scheduled, cfg.Rebaser = true, r
+	res, err := publish(t, cfg, files(t, facts, clean(t)))
+	if err != nil || res.Action != ActionPerson || res.Decision.Reasons[0] != allow.ReasonBaseChangedDeadline {
+		t.Fatalf("at the deadline: %+v, %v", res, err)
+	}
+	if len(r.asked) != 1 {
+		t.Errorf("asked %d times in all, want once", len(r.asked))
+	}
+	body := f.gateComment(testPR)
+	if !strings.Contains(body, "The gate asked Dependabot to rebase this pull request, and this head stayed.") ||
+		!strings.Contains(body, "The gate does not look at this head again.") ||
+		strings.Contains(body, "next run tries again") || strings.Contains(body, "The gate has asked") {
+		t.Errorf("the comment at the deadline:\n%s", body)
+	}
+	if visible := body[strings.Index(body, "\n"):]; strings.Contains(visible, "@") {
+		t.Errorf("the comment says \"@\":\n%s", body)
+	}
+}
+
+// A comment write that comes back as an error may have been saved. The
+// ask is then remembered in the comment that is there, which is never put
+// back as it was before.
+func TestRebaseAskDoesNotUndoASavedComment(t *testing.T) {
+	f, r := newFake(t), &rebases{}
+	if _, err := heldRun(t, f, t0, headA, &recorder{}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	// The app's next comment write is saved, and answered 502.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodPatch && strings.HasPrefix(req.URL.Path, "/repos/o/r/issues/comments/") && r.err == nil && len(r.asked) == 1 && !strings.Contains(f.gateComment(testPR), "has asked Dependabot") {
+			rec := httptest.NewRecorder()
+			f.ServeHTTP(rec, req)
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, `{"message":"Server Error"}`)
+			return
+		}
+		f.ServeHTTP(w, req)
+	}))
+	defer srv.Close()
+	c := gh.New("token")
+	c.BaseURL, c.MaxRetries = srv.URL+"/", 0
+	f.compare = compared(1, named("go.sum")...)
+	facts := goodFacts(t)
+	facts.GatheredAt = t0.Add(time.Hour - time.Minute)
+	moveTo(f, &facts, headB)
+	cfg := Config{GitHub: c, Repo: testRepo, BotLogin: testBot, Rebaser: r, Now: func() time.Time { return t0.Add(time.Hour) }}
+	if res, err := publish(t, cfg, files(t, facts, clean(t))); err == nil || res.Action != "" || len(r.asked) != 1 {
+		t.Fatalf("%+v, %v, asked %q", res, err, r.asked)
+	}
+	// The comment is the one that was saved: for head B, with the ask.
+	body := f.gateComment(testPR)
+	m, ok := parseMarker(body)
+	if !ok || m.Head != headB || !reflect.DeepEqual(m.AskedRebase, []string{headB}) || !strings.Contains(body, "has asked Dependabot") {
+		t.Errorf("marker %+v (parsed %t); the saved comment was put back or lost the ask:\n%s", m, ok, body)
 	}
 }
 

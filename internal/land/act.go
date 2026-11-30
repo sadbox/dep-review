@@ -245,20 +245,35 @@ func Act(ctx context.Context, cfg Config, ev Evaluation) (Result, error) {
 	}
 
 	if err := upsertComment(ctx, cfg, pr.Number, prev, render(view{res: res, ev: ev, marker: mk, runURL: cfg.RunURL})); err != nil {
-		if askedNow && prev != nil {
-			// The command is posted and the comment that would remember it
-			// is not written. The marker that is there gets the head, and
-			// nothing else of this run: or the next run would ask again
-			// (spec section 11, amendment 84). Where there is no comment
-			// of the gate's yet, or this write fails too, it does.
-			if kept, ok := parseMarker(prev.Body); ok {
-				kept.AskedRebase = remembered(kept.AskedRebase, pr.Head)
-				err = errors.Join(err, remark(ctx, cfg, prev, kept))
-			}
+		if askedNow {
+			err = errors.Join(err, rememberAsk(ctx, cfg, pr.Number, pr.Head))
 		}
 		return Result{}, errors.Join(statusErr, notifyErr, err)
 	}
 	return res, errors.Join(statusErr, notifyErr)
+}
+
+// rememberAsk is for a run that posted Dependabot's rebase command for
+// head and then could not write the comment that remembers it: without
+// this the next run would ask again (spec section 11, amendment 84).
+//
+// A write that came back as an error may have been saved all the same, so
+// the comment is read again and never put back as it was before. When the
+// marker that is there has the head already, nothing is written. When it
+// has not, it gets the head and nothing else of this run. Where the gate
+// has no comment on the pull request, or none with a marker, there is
+// nowhere to remember it, and the next run asks again.
+func rememberAsk(ctx context.Context, cfg Config, number int, head string) error {
+	c, err := findComment(ctx, cfg, number)
+	if err != nil || c == nil {
+		return err
+	}
+	mk, ok := parseMarker(c.Body)
+	if !ok || slices.Contains(mk.AskedRebase, head) {
+		return nil
+	}
+	mk.AskedRebase = remembered(mk.AskedRebase, head)
+	return remark(ctx, cfg, c, mk)
 }
 
 // heldNoticeAfter is how long after a hold began the owner is told about

@@ -542,9 +542,12 @@ remember at all needs a person for good (`vetoes_forgotten`).
    the gate's run whenever a merge is held, until it is replaced. What
    it can do beyond that comment: comment on and edit pull requests as
    that user, give Dependabot its other commands, and edit the gate's
-   own comment, whose first line is what the gate remembers (a veto, a
-   first-seen time). It cannot push or merge. Keep it where the app's
-   key is.
+   own comment, whose first line is what the gate remembers: a veto, a
+   clean read, a first-seen time. With a leaked token an update whose
+   other facts hold could so be made to merge with no model having read
+   it, or sooner than its age allows. It cannot push or merge by itself,
+   and the identity and registry checks still apply. Keep it where the
+   app's key is.
 
 ### npm: turning install scripts off
 
