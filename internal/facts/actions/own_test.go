@@ -69,7 +69,7 @@ func lintBumpOwn() []facts.File { return ownBump(ownLint, ownV123, "v1.2.3", own
 
 func TestOwnWorkflowPin(t *testing.T) {
 	want := pin{name: ownRepo, from: "v1.2.3", to: "v1.3.0", oldCommit: ownV123, newCommit: ownV130,
-		ownerID: ownOwnerID, repoID: ownRepoID, where: ownCaller + ":5", own: true}
+		ownerID: ownOwnerID, repoID: ownRepoID, where: ownCaller + ":5", own: true, called: true}
 	pins, problem := readChangeSet(lintBumpOwn(), ownPolicy())
 	if problem != "" || !reflect.DeepEqual(pins, []pin{want}) {
 		t.Fatalf("pins %+v, problem %q; want %+v", pins, problem, want)
@@ -120,7 +120,7 @@ func TestOwnWorkflowPin(t *testing.T) {
 		want  []pin
 	}{
 		{"the other entry, with its own IDs", ownBump(ownGate+"/.github/workflows/gate.yml", ownV123, "v1.2.3", ownV130, "v1.3.0"),
-			[]pin{{name: ownGate, from: "v1.2.3", to: "v1.3.0", oldCommit: ownV123, newCommit: ownV130, ownerID: second.OwnerID, repoID: second.RepositoryID, where: ownCaller + ":5", own: true}}},
+			[]pin{{name: ownGate, from: "v1.2.3", to: "v1.3.0", oldCommit: ownV123, newCommit: ownV130, ownerID: second.OwnerID, repoID: second.RepositoryID, where: ownCaller + ":5", own: true, called: true}}},
 		{"a workflow file named .yaml", ownBump(ownRepo+"/.github/workflows/lint.yaml", ownV123, "v1.2.3", ownV130, "v1.3.0"), []pin{want}},
 		// One release moves every line that calls the repository: lines
 		// with the same versions are one update, whichever workflow file
@@ -133,14 +133,14 @@ func TestOwnWorkflowPin(t *testing.T) {
 			file(ownCaller, calls(ownLint, ownV123, "v1.2.3"), calls(ownLint, ownV130, "v1.3.0")),
 			file(".github/workflows/test.yaml", calls(ownGo, ownV122, "v1.2.2"), calls(ownGo, ownV130, "v1.3.0")),
 		}, []pin{
-			{name: ownRepo, from: "v1.2.2", to: "v1.3.0", oldCommit: ownV122, newCommit: ownV130, ownerID: ownOwnerID, repoID: ownRepoID, where: ".github/workflows/test.yaml:5", own: true},
+			{name: ownRepo, from: "v1.2.2", to: "v1.3.0", oldCommit: ownV122, newCommit: ownV130, ownerID: ownOwnerID, repoID: ownRepoID, where: ".github/workflows/test.yaml:5", own: true, called: true},
 			want,
 		}},
 		// Dependabot moves a pin whose commit no tag names from commit to
 		// commit and leaves the comment: the line is read, and Increase is
 		// what does not hold (TestOwnWorkflowGather).
 		{"the commit moves under an unchanged version", ownBump(ownLint, ownOther, "v1.2.3", ownV130, "v1.2.3"),
-			[]pin{{name: ownRepo, from: "v1.2.3", to: "v1.2.3", oldCommit: ownOther, newCommit: ownV130, ownerID: ownOwnerID, repoID: ownRepoID, where: ownCaller + ":5", own: true}}},
+			[]pin{{name: ownRepo, from: "v1.2.3", to: "v1.2.3", oldCommit: ownOther, newCommit: ownV130, ownerID: ownOwnerID, repoID: ownRepoID, where: ownCaller + ":5", own: true, called: true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pins, problem := readChangeSet(tc.files, ownPolicy())
@@ -244,15 +244,14 @@ func TestOwnWorkflowPinRefuses(t *testing.T) {
 			file(ownCaller, base, head),
 			file(".github/workflows/test.yaml", calls(ownGo, ownOther, "v1.2.3"), calls(ownGo, ownV130, "v1.3.0")),
 		}, "pinned to other commits elsewhere"},
-		// The same repository and versions as an action that actions.lock
-		// records: one update cannot be both read and accepted unread.
-		{"also pinned as an action", append(lockedBump(ownRepo, "v1.2.3", "v1.3.0", ownV123, ownV130, ownOwnerID, ownRepoID), lintBumpOwn()...),
-			"pinned both as an action and as an own reusable workflow"},
-		// GitHub takes owner/repo in any case, so the action's line spelled
-		// in another one names the same repository (spec section 11,
-		// amendment 76).
+		// The same repository and versions as an action that is read: one
+		// update cannot be both read and accepted unread. Under the list's
+		// own spelling the action is own as well and the two are one pin
+		// (amendment 82, TestOwnActionPin); GitHub takes owner/repo in any
+		// case, so a line spelled in another one names the same repository
+		// and is not own (spec section 11, amendment 76).
 		{"also pinned as an action, in another case", append(lockedBump("Acme-Infra/CI", "v1.2.3", "v1.3.0", ownV123, ownV130, ownOwnerID, ownRepoID), lintBumpOwn()...),
-			"pinned both as an action and as an own reusable workflow"},
+			"pinned both as an action that is read and as the policy's own repository"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pins, problem := readChangeSet(tc.files, ownPolicy())

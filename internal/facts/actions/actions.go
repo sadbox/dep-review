@@ -7,7 +7,9 @@
 // pin of a reusable workflow, with one exception: the commit pin of a
 // workflow in a repository on the policy's own list is an update of its
 // own, which is accepted on where its commit comes from and is not read
-// (amendment 60).
+// (amendment 60). An action of such a repository, pinned by tag with its
+// actions.lock entry like any other action, is accepted the same way
+// (amendment 82).
 package actions
 
 import (
@@ -121,9 +123,37 @@ func fileFacts(p pin, policy allow.Policy) allow.UpdateFacts {
 	u.Increase = increase(p)
 	u.Major = major(p)
 	if p.own {
-		u.Own = allow.Yes(p.name+" is on the policy's own list, and the line pins one of its workflow files by commit", ownSource)
+		u.Own = allow.Yes(p.name+" is on the policy's own list, and "+ownPinned(p), ownSource)
 	}
 	return u
+}
+
+// ownPinned says, for the Own fact, in which of its two accepted forms an
+// own pin moves: a workflow file by commit, an action by a tag that
+// actions.lock records, or both in one pull request.
+func ownPinned(p pin) string {
+	const (
+		workflow = "the line pins one of its workflow files by commit"
+		action   = "the line uses one of its actions by a tag whose commit actions.lock records"
+	)
+	switch {
+	case p.called && p.ownAction():
+		return "the lines pin its workflow files by commit and use its actions by a tag whose commit actions.lock records"
+	case p.ownAction():
+		return action
+	}
+	return workflow
+}
+
+// ownKind names what an own pin moves, for a value a person reads.
+func ownKind(p pin) string {
+	switch {
+	case p.called && p.ownAction():
+		return "workflow or action"
+	case p.ownAction():
+		return "action"
+	}
+	return "workflow"
 }
 
 // gatherPin fills in what GitHub and the advisory database say about one
@@ -143,8 +173,8 @@ func gatherPin(ctx context.Context, c *gh.Client, adv advisory.Checker, p pin, u
 	}
 	releaseBranch := "releases/" + semver.Major(p.to)
 	if p.own {
-		// An own workflow must be on the default branch: that is the
-		// branch whose rules the trust in the repository rests on.
+		// An own workflow or action must be on the default branch: that is
+		// the branch whose rules the trust in the repository rests on.
 		releaseBranch = ""
 	}
 	branch, err := onBranch(ctx, c, p.name, repo, releaseBranch, p.newCommit)
@@ -152,7 +182,7 @@ func gatherPin(ctx context.Context, c *gh.Client, adv advisory.Checker, p pin, u
 		return err
 	}
 	// An own repository need not publish releases, and no age is asked
-	// of its workflow, so the release is not asked for.
+	// of its workflows and actions, so the release is not asked for.
 	var rel releaseAnswer
 	if !p.own {
 		if rel, err = getRelease(ctx, c, p.name, p.to); err != nil {
@@ -174,7 +204,7 @@ func gatherPin(ctx context.Context, c *gh.Client, adv advisory.Checker, p pin, u
 		// The tag on the default branch is the release: Clean is what the
 		// advisory database says, which is asked like any action's.
 		u.Clean = facts.AdvisoryClean(advice)
-		u.FirstSeen = allow.TimeFact{Value: "not asked: no age is asked of an own workflow"}
+		u.FirstSeen = allow.TimeFact{Value: "not asked: no age is asked of an own " + ownKind(p)}
 	} else {
 		u.Clean = releaseFact(p, rel).And(facts.AdvisoryClean(advice))
 		u.FirstSeen = firstSeen(p, rel)
@@ -290,8 +320,9 @@ func tagFact(p pin, tag tagAnswer) allow.Fact {
 
 // repoFact is the other part of Bound: the repository behind the name is
 // the one the old pin was taken from, by the IDs actions.lock recorded,
-// or for an own workflow the one the policy's own list names, by the IDs
-// recorded there. The IDs are the defence against a name that was
+// or for an own pin the one the policy's own list names, by the IDs
+// recorded there (an own action's lock entry records the same two, or
+// there is no Shape). The IDs are the defence against a name that was
 // registered again by someone else.
 func repoFact(p pin, repo repoAnswer) allow.Fact {
 	source, recorded := "GitHub: repos/"+p.name, "actions.lock"

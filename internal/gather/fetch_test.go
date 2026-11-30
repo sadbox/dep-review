@@ -1014,7 +1014,7 @@ func TestFetchOwnWorkflow(t *testing.T) {
 			j := newJob(t, model.GitHubActions, own(name))
 			dir, f := j.run(t)
 			u := f.Facts.Updates[0]
-			if u.Prepared.Status != wire.Nothing || !strings.Contains(u.Prepared.Detail, "nothing of the gate owner's own workflow is read") {
+			if u.Prepared.Status != wire.Nothing || !strings.Contains(u.Prepared.Detail, "nothing of the gate owner's own workflow or action is read") {
 				t.Errorf("%s: prepared %+v", name, u.Prepared)
 			}
 			if len(j.preparer.pairs) != 0 || len(chunkFiles(t, dir)) != 0 {
