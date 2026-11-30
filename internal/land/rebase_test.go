@@ -380,6 +380,37 @@ func TestRebaseIsNotAskedForAPullRequestThatChanged(t *testing.T) {
 	if _, err := Act(context.Background(), cfg, ev); err == nil || !strings.Contains(err.Error(), "could not be read again") || len(r.asked) != 0 {
 		t.Errorf("error %v, asked %q", err, r.asked)
 	}
+
+	// So is an answer that does not say what the default branch is: that
+	// confirms no change, and is not a quiet skip. The decision and the
+	// comment are written all the same.
+	for name, now := range map[string]string{
+		"no default branch in the answer": strings.Replace(pullJSON(testPR, "open", headA, "main", "clean", false), `,"default_branch":"main"`, "", 1),
+		"another base repository":         strings.Replace(pullJSON(testPR, "open", headA, "main", "clean", false), `"base":{"ref":"main","repo":{"full_name":"o/r"`, `"base":{"ref":"main","repo":{"full_name":"x/y"`, 1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, r := newFake(t), &rebases{}
+			f.compare = compared(1, named("go.sum")...)
+			dir := files(t, goodFacts(t), clean(t))
+			cfg := f.config(t0, &recorder{})
+			cfg.Rebaser = r
+			ev, err := Decide(context.Background(), cfg, filepath.Join(dir, wire.FactsFile), filepath.Join(dir, wire.VerdictsFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(now, `"head"`) || strings.Contains(now, `"full_name":"o/r","default_branch":"main"`) {
+				t.Fatalf("the answer was not changed: %s", now)
+			}
+			f.pulls = []string{now}
+			res, err := Act(context.Background(), cfg, ev)
+			if err == nil || !strings.Contains(err.Error(), "could not be read again") || len(r.asked) != 0 {
+				t.Errorf("error %v, asked %q", err, r.asked)
+			}
+			if res.Action != ActionWait || !res.Held || f.gateComment(testPR) == "" {
+				t.Errorf("result %+v: the decision and the comment must still be written", res)
+			}
+		})
+	}
 }
 
 // A head that was asked for and stayed is a person's at the deadline: one

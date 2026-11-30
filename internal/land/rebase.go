@@ -85,7 +85,13 @@ func askRebaseOnce(ctx context.Context, cfg Config, asked *[]string, number int,
 	}
 	// The same look merge takes: the base is still the repository's
 	// default branch, and that is still the branch the evaluation was for.
-	if now, err := cur.defaultBranch(cfg.Repo); err != nil || now != branch || cur.Base.Ref != branch {
+	// An answer that does not say which branch that is has confirmed
+	// nothing: it is an error like a read that failed, not a quiet skip.
+	now, err := cur.defaultBranch(cfg.Repo)
+	if err != nil {
+		return false, fmt.Errorf("land: ask Dependabot to rebase: the pull request could not be read again: %w", err)
+	}
+	if now != branch || cur.Base.Ref != branch {
 		return false, nil
 	}
 	if err := cfg.Rebaser.AskRebase(ctx, cfg.Repo, number); err != nil {
