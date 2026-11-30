@@ -17,9 +17,11 @@ import (
 // "tailwindcss-extra"). Matching is byte for byte and case-sensitive, with
 // no wildcards: a name that differs only in case is not listed.
 //
-// An image is the exception to "everything below it". What is below a Go
-// module or an npm package is part of it; what is below an image's name
-// is another image, which nobody listed. So a Docker entry that is a name
+// An image is the exception to "everything below it". For a Go module
+// that rule is a grant the entry is meant to make: the names below
+// "cloud.google.com/go" are modules of their own, with their own
+// versions, from the same publisher. What is below an image's name is
+// another image, which nobody listed. So a Docker entry that is a name
 // matches that image alone ("ghcr.io/google/osv-scanner" never matches
 // "ghcr.io/google/osv-scanner/other"; spec section 11, amendment 83). A
 // namespace entry is the same in every ecosystem.
