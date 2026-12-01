@@ -86,6 +86,14 @@ type marker struct {
 	// 78).
 	NotifiedHeld []string  `json:"notified_held"`
 	HeldSince    time.Time `json:"held_since"`
+	// AskedRebase lists the heads Dependabot was asked to rebase for, by
+	// the comment a user's token posts (askRebaseOnce; spec section 11,
+	// amendment 84). A marker written before the gate asked has none, and
+	// one for a pull request nobody was asked about has no such member at
+	// all: an older build reads no marker that has a member it does not
+	// know, and would lose what the comment remembered for pull requests
+	// this never touched.
+	AskedRebase []string `json:"asked_rebase,omitempty"`
 	// Fingerprint is the reviewer's fingerprint every Cache entry was
 	// written under.
 	Fingerprint string `json:"fingerprint"`
@@ -133,6 +141,7 @@ func (old marker) next(outcome Action, head string) marker {
 	mk := marker{
 		Outcome: outcome, Head: head,
 		Notified: old.Notified, NotifiedFailed: old.NotifiedFailed, NotifiedUnread: old.NotifiedUnread, NotifiedHeld: old.NotifiedHeld,
+		AskedRebase: old.AskedRebase,
 		Fingerprint: old.Fingerprint, Cache: old.Cache, FirstSeen: old.FirstSeen,
 		Forgot: old.Forgot,
 	}
@@ -283,7 +292,7 @@ func fitted(old marker, head, fingerprint string, firstSeen []seen, cache []cach
 	m := old.next(ActionRefused, head)
 	m.Fingerprint, m.Cache, m.FirstSeen = fingerprint, cache, firstSeen
 	m.NotBefore, m.Deadline, m.Asks, m.AskedAt, m.HeldSince = widest, widest, maxAsks, widest, widest
-	for _, list := range []*[]string{&m.Notified, &m.NotifiedFailed, &m.NotifiedUnread, &m.NotifiedHeld} {
+	for _, list := range []*[]string{&m.Notified, &m.NotifiedFailed, &m.NotifiedUnread, &m.NotifiedHeld, &m.AskedRebase} {
 		*list = append(slices.Clone(*list), head)
 	}
 	m = m.fit()
@@ -326,7 +335,7 @@ func parseMarker(body string) (marker, bool) {
 		}
 		pins[s.Pin] = true
 	}
-	for _, list := range [][]string{m.Notified, m.NotifiedFailed, m.NotifiedUnread, m.NotifiedHeld} {
+	for _, list := range [][]string{m.Notified, m.NotifiedFailed, m.NotifiedUnread, m.NotifiedHeld, m.AskedRebase} {
 		if len(list) > maxNotified || slices.ContainsFunc(list, func(head string) bool { return !gh.ValidSHA(head) }) {
 			return marker{}, false
 		}
@@ -598,9 +607,10 @@ func lead(v view) string {
 // heldLead is the lead for a merge the gate did not ask GitHub for (Act,
 // baseChanged). The decision is allow.BaseChanged's, whose reasons have
 // sentences of their own (spec section 11, amendment 78); this lead says
-// more: which file, and what ends the wait. It names Dependabot's
-// command in no form Dependabot would take for one: the gate does not ask
-// for a rebase, a person may, and the owner's notification spells it.
+// more: which file, what ends the wait, and whether Dependabot was asked
+// to rebase for this head (amendment 84). It names Dependabot's command
+// in no form Dependabot would take for one: the ask is a comment of its
+// own, from a user's token, and this one is the gate app's.
 func heldLead(v view) string {
 	what := fmt.Sprintf("GitHub lists only %d of the files the default branch has changed since the commit this pull request branches from, so the gate cannot tell whether one the pull request changes is among them",
 		compareFilesCap)
@@ -615,11 +625,29 @@ func heldLead(v view) string {
 	if v.res.Action == ActionWait {
 		told = " The owner is told if Dependabot has not rebuilt it a day after the hold began, and at once for a security fix."
 	}
+	asked := slices.Contains(v.marker.AskedRebase, v.ev.PullRequest.Head)
+	var wayOut string
+	switch {
+	case v.res.Action != ActionWait && asked:
+		// The deadline: nothing more is tried for this head.
+		wayOut = "The gate asked Dependabot to rebase this pull request, and this head stayed. " +
+			"Ask Dependabot to rebase it again, or look at what the merge would give and merge by hand. The gate does not look at this head again."
+	case v.res.Action != ActionWait:
+		wayOut = "Ask Dependabot to rebase the pull request, or look at what the merge would give and merge by hand. " +
+			"The gate asks nobody once the deadline has passed, and does not look at this head again."
+	case asked:
+		wayOut = "The gate has asked Dependabot to rebase this pull request, in a comment of its own from the owner's token, and the new head gets a run of its own. " +
+			"Dependabot does not rebuild a pull request that is older than 30 days or that somebody else pushed to: " +
+			"if this head stays, look at what the merge would give and merge by hand. The gate asks once for a head."
+	default:
+		wayOut = "Dependabot rebuilds such a pull request by itself when the two changes conflict, and the new head gets a run of its own. " +
+			"If it has not, ask Dependabot to rebase the pull request, or look at what the merge would give and merge by hand. " +
+			"The gate did not ask Dependabot for this head: the repository gives it no token to ask with, the pull request changed under this run, " +
+			"or the ask failed and the next run tries again."
+	}
 	return state + " Every fact below holds and " + modelSaid(v) + ", but the gate did not ask GitHub to merge: " + what +
 		". The facts are about this head on the base it had; a merge now would put it on another." + told + "\n" +
-		"\n**Way out:** Dependabot rebuilds most such pull requests by itself within minutes, and the new head gets a run of its own. " +
-		"If it has not, ask Dependabot to rebase the pull request, or look at what the merge would give and merge by hand. " +
-		"The gate does not rebase, update or comment to bring a pull request up to date.\n"
+		"\n**Way out:** " + wayOut + "\n"
 }
 
 // modelSaid is the clause about the model in the lead of a decision to

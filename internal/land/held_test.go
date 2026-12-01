@@ -53,7 +53,7 @@ func numbered(n int) []changedFile {
 
 const (
 	heldWait    = "**Waiting, at most until 2026-11-29 11:00 UTC.** Every fact below holds and the model raised no veto, but the gate did not ask GitHub to merge: "
-	heldWayOut  = "**Way out:** Dependabot rebuilds most such pull requests by itself within minutes, and the new head gets a run of its own. If it has not, ask Dependabot to rebase the pull request, or look at what the merge would give and merge by hand."
+	heldWayOut  = "**Way out:** Dependabot rebuilds such a pull request by itself when the two changes conflict, and the new head gets a run of its own. If it has not, ask Dependabot to rebase the pull request, or look at what the merge would give and merge by hand."
 	heldAtCap   = "GitHub lists only 300 of the files the default branch has changed since the commit this pull request branches from, so the gate cannot tell whether one the pull request changes is among them."
 	heldBecause = "since the commit this pull request branches from, the default branch has changed %s, which the pull request changes too."
 )
@@ -155,7 +155,7 @@ func TestHeldForTheBase(t *testing.T) {
 			if !ok || m.Outcome != ActionWait || m.Head != headA || !m.Deadline.Equal(t0.Add(-time.Hour).Add(7*24*time.Hour)) {
 				t.Errorf("marker %+v (parsed: %t), want a wait the scheduled job takes up, with the deadline", m, ok)
 			}
-			for _, want := range []string{heldWait + tc.held, heldWayOut, "The gate does not rebase, update or comment to bring a pull request up to date."} {
+			for _, want := range []string{heldWait + tc.held, heldWayOut, "The gate did not ask Dependabot for this head: the repository gives it no token to ask with, the pull request changed under this run, or the ask failed and the next run tries again."} {
 				if !strings.Contains(body, want) {
 					t.Errorf("the comment lacks %q", want)
 				}
@@ -205,7 +205,10 @@ func TestHeldUntilTheDeadline(t *testing.T) {
 	body := f.gateComment(testPR)
 	want := "**Needs a person.** The wait deadline has passed. Every fact below holds and the model raised no veto, but the gate did not ask GitHub to merge: " +
 		fmt.Sprintf(heldBecause, "`go.sum`")
-	if !strings.Contains(body, want) || !strings.Contains(body, heldWayOut) || strings.Contains(body, allow.ReasonChecksDeadline.Explain()) {
+	// At the deadline the way out is a person's alone: no ask is made and
+	// the head is not looked at again (spec section 11, amendment 84).
+	const deadlineWayOut = "**Way out:** Ask Dependabot to rebase the pull request, or look at what the merge would give and merge by hand."
+	if !strings.Contains(body, want) || !strings.Contains(body, deadlineWayOut) || strings.Contains(body, allow.ReasonChecksDeadline.Explain()) {
 		t.Errorf("the comment lacks %q or the way out, or speaks of checks:\n%s", want, body)
 	}
 }

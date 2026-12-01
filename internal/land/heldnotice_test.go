@@ -9,10 +9,6 @@ import (
 	"github.com/sadbox/dep-review/internal/wire"
 )
 
-// rebaseCommand is what has Dependabot rebuild a pull request. A comment
-// by the gate's app must never hold it: it would itself be a command.
-const rebaseCommand = "@dependabot rebase"
-
 // TestHeldMergeTellsTheOwner: a merge the gate holds because the default
 // branch changed a file of the pull request has a reason of its own, and
 // the owner is told once per head: at once for a security fix, which

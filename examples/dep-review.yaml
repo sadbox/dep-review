@@ -43,6 +43,7 @@ jobs:
       DEP_REVIEW_APP_KEY: ${{ secrets.DEP_REVIEW_APP_KEY }}
       PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
       PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
+      DEP_REVIEW_REBASE_TOKEN: ${{ secrets.DEP_REVIEW_REBASE_TOKEN }}
     with:
       # The gate app's slug: the name in https://github.com/apps/<slug>.
       app_slug: REPLACE

@@ -168,7 +168,7 @@ func TestFactsAgeCoversARun(t *testing.T) {
 func TestOnlyPublishHoldsSecrets(t *testing.T) {
 	jobs := gateJobs(t)
 	for name, job := range jobs {
-		for _, secret := range []string{"secrets.", "create-github-app-token", "environment:", "vars.", "DEP_REVIEW_APP_KEY", "PUSHOVER"} {
+		for _, secret := range []string{"secrets.", "create-github-app-token", "environment:", "vars.", "DEP_REVIEW_APP_KEY", "PUSHOVER", "DEP_REVIEW_REBASE_TOKEN"} {
 			if has := strings.Contains(job, secret); has != (name == "publish") {
 				t.Errorf("%s: has %q: %v", name, secret, has)
 			}
@@ -185,6 +185,23 @@ func TestOnlyPublishHoldsSecrets(t *testing.T) {
 	// in it.
 	if !strings.Contains(jobs["publish"], "GH_TOKEN: ${{ steps.app.outputs.token }}") || strings.Contains(jobs["publish"], "github.token") {
 		t.Error("publish does not run with the app's token alone")
+	}
+	// The rebase token is a user's. It reaches one step, under its own
+	// name, and is nobody's GH_TOKEN: the gate reads, comments, sets
+	// statuses and merges as the app (spec section 11, amendment 84).
+	const rebase = "DEP_REVIEW_REBASE_TOKEN: ${{ secrets.DEP_REVIEW_REBASE_TOKEN }}"
+	if n := strings.Count(jobs["publish"], "secrets.DEP_REVIEW_REBASE_TOKEN"); n != 1 || strings.Count(jobs["publish"], rebase) != 1 {
+		t.Errorf("publish names the rebase token %d times, want once, as %q", n, rebase)
+	}
+	if strings.Count(jobs["publish"], "GH_TOKEN:") != 1 {
+		t.Error("publish sets GH_TOKEN more than once")
+	}
+	decide := jobs["publish"][strings.Index(jobs["publish"], "- name: Decide, comment, merge"):]
+	if next := strings.Index(decide[1:], "\n      - name:"); next >= 0 {
+		decide = decide[:next+1]
+	}
+	if !strings.Contains(decide, rebase) {
+		t.Error("the rebase token is not in the step that decides and acts")
 	}
 }
 
@@ -409,7 +426,7 @@ func TestSecretsExplicit(t *testing.T) {
 			declared[m[1]] = true
 		}
 	}
-	for _, want := range []string{"DEP_REVIEW_APP_KEY", "PUSHOVER_APP_TOKEN", "PUSHOVER_USER_KEY"} {
+	for _, want := range []string{"DEP_REVIEW_APP_KEY", "PUSHOVER_APP_TOKEN", "PUSHOVER_USER_KEY", "DEP_REVIEW_REBASE_TOKEN"} {
 		if !declared[want] {
 			t.Errorf("gate.yml does not declare secret %s", want)
 		}

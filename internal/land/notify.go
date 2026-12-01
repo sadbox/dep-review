@@ -55,18 +55,24 @@ func notification(cfg Config, pr wire.PullRequest, res Result) (Message, bool) {
 // heldMessage is the notification about a merge the gate holds (spec
 // section 11, amendment 78): the file, and Dependabot's command, which
 // the comment must not hold. fix says the pull request is a security fix,
-// told at once; any other waited a day.
-func heldMessage(cfg Config, number int, file string, fix bool) Message {
+// told at once; any other waited a day. asked says the gate asked
+// Dependabot to rebase for this head (amendment 84): the owner then
+// knows that the command was given and did not help, or not yet.
+func heldMessage(cfg Config, number int, file string, fix, asked bool) Message {
 	what := "the default branch has changed more files than GitHub lists since the pull request's base, so the gate cannot tell whether one the pull request changes is among them"
 	if file != "" {
 		what = "the default branch has changed `" + inline(file) + "`, which the pull request changes too"
 	}
 	when := " It has not been rebuilt for a day."
 	if fix {
-		when = " It is a security fix. Dependabot rebuilds most such pull requests by itself within minutes."
+		when = " It is a security fix. Dependabot rebuilds such a pull request by itself only when the two changes conflict."
 	}
-	return message(cfg, number, " waits: "+what+", so the gate did not ask GitHub to merge."+when+
-		" To have Dependabot rebuild it, comment `@dependabot rebase` on the pull request; or merge by hand."+runRef(cfg))
+	wayOut := " To have Dependabot rebuild it, comment `" + rebaseCommand + "` on the pull request; or merge by hand."
+	if asked {
+		wayOut = " The gate has asked Dependabot to rebase it, once for this head. If it stays as it is, comment `" + rebaseCommand +
+			"` on the pull request yourself, or merge by hand."
+	}
+	return message(cfg, number, " waits: "+what+", so the gate did not ask GitHub to merge."+when+wayOut+runRef(cfg))
 }
 
 // message is a notification about a pull request: its name, then rest.

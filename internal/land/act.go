@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -211,6 +212,8 @@ func Act(ctx context.Context, cfg Config, ev Evaluation) (Result, error) {
 		mk.Asks, mk.AskedAt = min(mk.Asks+1, maxAsks), ev.now
 	}
 	var notifyErr error
+	// askedNow: this run posted Dependabot's rebase command for the head.
+	askedNow := false
 	if msg, ok := notification(cfg, pr, res); ok {
 		notifyErr = notifyOnce(ctx, cfg, &mk.Notified, pr.Head, msg)
 	}
@@ -221,18 +224,56 @@ func Act(ctx context.Context, cfg Config, ev Evaluation) (Result, error) {
 		if mk.HeldSince.IsZero() {
 			mk.HeldSince = ev.now
 		}
+		// Dependabot rebuilds a pull request by itself only when the two
+		// changes conflict, so it is asked: once for a head, by the first
+		// run that holds it, where the repository gives the gate a user's
+		// token to ask with (spec section 11, amendment 84). The ask
+		// changes nothing here. This head still waits, and what Dependabot
+		// pushes is another head with a run of its own. An ask that failed
+		// is returned like a notification that failed, after the comment
+		// and the status, and the next run that holds the head asks again.
+		var askErr error
+		askedNow, askErr = askRebaseOnce(ctx, cfg, &mk.AskedRebase, pr.Number, pr.Head, ev.branch)
+		notifyErr = errors.Join(notifyErr, askErr)
 		// A security fix would have merged on the fast path, so its owner
 		// is told at once; any other once Dependabot has had a day to
 		// rebuild it (spec section 11, amendment 78).
 		if fix := securityFix(ev.Facts); fix || (cfg.Scheduled && !ev.now.Before(mk.HeldSince.Add(heldNoticeAfter))) {
-			notifyErr = errors.Join(notifyErr, notifyOnce(ctx, cfg, &mk.NotifiedHeld, pr.Head, heldMessage(cfg, pr.Number, res.Note, fix)))
+			asked := slices.Contains(mk.AskedRebase, pr.Head)
+			notifyErr = errors.Join(notifyErr, notifyOnce(ctx, cfg, &mk.NotifiedHeld, pr.Head, heldMessage(cfg, pr.Number, res.Note, fix, asked)))
 		}
 	}
 
 	if err := upsertComment(ctx, cfg, pr.Number, prev, render(view{res: res, ev: ev, marker: mk, runURL: cfg.RunURL})); err != nil {
-		return Result{}, errors.Join(statusErr, err)
+		if askedNow {
+			err = errors.Join(err, rememberAsk(ctx, cfg, pr.Number, pr.Head))
+		}
+		return Result{}, errors.Join(statusErr, notifyErr, err)
 	}
 	return res, errors.Join(statusErr, notifyErr)
+}
+
+// rememberAsk is for a run that posted Dependabot's rebase command for
+// head and then could not write the comment that remembers it: without
+// this the next run would ask again (spec section 11, amendment 84).
+//
+// A write that came back as an error may have been saved all the same, so
+// the comment is read again and never put back as it was before. When the
+// marker that is there has the head already, nothing is written. When it
+// has not, it gets the head and nothing else of this run. Where the gate
+// has no comment on the pull request, or none with a marker, there is
+// nowhere to remember it, and the next run asks again.
+func rememberAsk(ctx context.Context, cfg Config, number int, head string) error {
+	c, err := findComment(ctx, cfg, number)
+	if err != nil || c == nil {
+		return err
+	}
+	mk, ok := parseMarker(c.Body)
+	if !ok || slices.Contains(mk.AskedRebase, head) {
+		return nil
+	}
+	mk.AskedRebase = remembered(mk.AskedRebase, head)
+	return remark(ctx, cfg, c, mk)
 }
 
 // heldNoticeAfter is how long after a hold began the owner is told about
