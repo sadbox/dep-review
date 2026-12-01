@@ -56,9 +56,12 @@ on the base it had, and two edits of one lock file can merge without a
 conflict into a lock nobody proposed. The pull request waits
 (`base_changed`). Dependabot rebuilds it by itself only when the two
 changes conflict. Where the repository gives the gate a rebase token
-(`DEP_REVIEW_REBASE_TOKEN`, step 9 below), the gate asks: one comment
-with Dependabot's rebase command, from that user's token, once for the
-head. Dependabot takes the command from a user and from no app, the
+(`DEP_REVIEW_REBASE_TOKEN`, step 9 below), the gate asks: a comment
+with Dependabot's rebase command, from that user's token, at the first
+run that holds the head. Dependabot does not take every such comment, so
+the gate asks again while the head stays, up to three times for a head:
+the second once the hold is an hour old, the third once it is two.
+Dependabot takes the command from a user and from no app, the
 gate's included. The new head gets a run of its own. If the head stays,
 the owner is told, once for the head: at once for a security fix,
 otherwise at the first scheduled run a day after the hold began. The
@@ -346,7 +349,10 @@ caller unread, and no pull request runs the new gate before it merges
 (a new CI workflow is run by the caller's required checks). So a gate
 release that changes `gate.yml`'s inputs or secrets has to be a new
 major. While both repositories are on v0 there are no majors, and that
-safeguard does nothing.
+safeguard does nothing. The owner's ruling for v0 (2026-12-01): every
+caller is the owner's, so such a release stays on v0 and the owner
+carries it to each caller in a pull request that moves the pin and makes
+the caller's change with it, as v0.3.0 and its new secret went out.
 
 ## Configuration
 
@@ -536,8 +542,9 @@ remember at all needs a person for good (`vetoes_forgotten`).
    token of a user who can push to the repository, for example a
    fine-grained personal access token limited to the repositories the
    gate runs in, with "Pull requests: Read and write" and nothing else.
-   The gate makes one request with it: the comment that asks Dependabot
-   to rebase a pull request whose merge it holds. Without it such a pull
+   The gate makes one kind of request with it: the comment that asks
+   Dependabot to rebase a pull request whose merge it holds, up to three
+   times for a head. Without it such a pull
    request waits for a person. The token expires: an expired one fails
    the gate's run whenever a merge is held, until it is replaced. What
    it can do beyond that comment: comment on and edit pull requests as
@@ -642,7 +649,8 @@ and it then gets no status, comment or notification.
   short-lived Claude token, and no access to the repository; the model
   gets text in a request and has no tools. publish alone holds the gate
   app's token, and the rebase token where there is one (a user's, used
-  for one comment and nothing else), in the `dep-review` environment,
+  for the comment that asks Dependabot to rebase and nothing else), in
+  the `dep-review` environment,
   and parses no untrusted
   text in a shell.
 - **What a job can assert.** The model can only veto: no answer of its

@@ -86,9 +86,10 @@ on:
       DEP_REVIEW_REBASE_TOKEN:
         description: >-
           Optional. A token of a user who can push to the repository, with
-          which publish posts one comment (Dependabot's rebase command) on a
-          pull request whose merge it holds because the default branch
-          changed one of its files. Dependabot takes that command from a
+          which publish posts Dependabot's rebase command, and nothing
+          else, as a comment on a pull request whose merge it holds because
+          the default branch changed one of its files, up to three times
+          for a head. Dependabot takes that command from a
           user and from no app. Pull requests: write is all the token needs.
         required: false
 
@@ -720,8 +721,8 @@ jobs:
           DEP_REVIEW_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           PUSHOVER_APP_TOKEN: ${{ secrets.PUSHOVER_APP_TOKEN }}
           PUSHOVER_USER_KEY: ${{ secrets.PUSHOVER_USER_KEY }}
-          # A user's token, or empty: for the one comment that asks
-          # Dependabot to rebase a pull request the gate holds.
+          # A user's token, or empty: for the comment that asks Dependabot
+          # to rebase a pull request the gate holds.
           DEP_REVIEW_REBASE_TOKEN: ${{ secrets.DEP_REVIEW_REBASE_TOKEN }}
           # How the jobs before this one ended, for the report of a run
           # that could not decide.

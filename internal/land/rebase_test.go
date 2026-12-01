@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,11 +21,13 @@ import (
 	"github.com/sadbox/dep-review/internal/wire"
 )
 
-// Spec section 11, amendment 84: a merge the gate holds because the
-// default branch changed one of the pull request's files is one Dependabot
-// rebuilds by itself only when the two changes conflict. Where the
-// repository gives the gate a user's token for it, the gate asks: one
-// comment, once for a head, from that token and never from the app.
+// Spec section 11, amendments 84 and 85: a merge the gate holds because
+// the default branch changed one of the pull request's files is one
+// Dependabot rebuilds by itself only when the two changes conflict. Where
+// the repository gives the gate a user's token for it, the gate asks: a
+// comment from that token and never from the app, at the first run that
+// holds a head, and again while the head stays, up to three times as the
+// hold lasts, since Dependabot does not take every command.
 
 // rebases is a Rebaser that records what it was asked.
 type rebases struct {
@@ -65,7 +68,7 @@ func TestHeldMergeAsksDependabotToRebase(t *testing.T) {
 		return strings.Contains(body, "The gate has asked Dependabot to rebase this pull request")
 	}
 
-	t.Run("once for a head, and again for the next", func(t *testing.T) {
+	t.Run("at once, again as the hold lasts, three times for a head, and anew for the next", func(t *testing.T) {
 		f, r := newFake(t), &rebases{}
 		for i, step := range []struct {
 			after time.Duration
@@ -73,11 +76,23 @@ func TestHeldMergeAsksDependabotToRebase(t *testing.T) {
 			asks  int // in all, after this run
 		}{
 			{0, headA, 1},
-			{30 * time.Minute, headA, 1},
-			{5 * time.Hour, headA, 1},
-			// Dependabot rebuilt it, and the default branch moved again.
-			{6 * time.Hour, headB, 2},
-			{7 * time.Hour, headB, 2},
+			// Minutes later (a manual run, a re-run): Dependabot may still
+			// be rebuilding, and is not asked twice.
+			{5 * time.Minute, headA, 1},
+			{59 * time.Minute, headA, 1},
+			// The hold is an hour old and the head stayed: the command was
+			// lost, or Dependabot will not rebuild this one.
+			{time.Hour, headA, 2},
+			{90 * time.Minute, headA, 2},
+			{2 * time.Hour, headA, 3},
+			// Never a fourth.
+			{3 * time.Hour, headA, 3},
+			{50 * time.Hour, headA, 3},
+			// Dependabot rebuilt it, and the default branch moved again: a
+			// new head, a new hold.
+			{51 * time.Hour, headB, 4},
+			{51*time.Hour + 30*time.Minute, headB, 4},
+			{52 * time.Hour, headB, 5},
 		} {
 			res, err := heldRun(t, f, t0.Add(step.after), step.head, &recorder{}, r, false)
 			if err != nil || res.Action != ActionWait || !res.Held {
@@ -485,7 +500,7 @@ func TestRebaseAskDoesNotUndoASavedComment(t *testing.T) {
 
 // An ask that was made is remembered even when the comment that would
 // say so cannot be written: the marker that is there gets the head, so
-// the next run does not ask again.
+// the next run does not make the same ask again.
 func TestRebaseAskSurvivesAFailedCommentWrite(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -504,9 +519,9 @@ func TestRebaseAskSurvivesAFailedCommentWrite(t *testing.T) {
 			}
 			f.compare = compared(1, named("go.sum")...)
 			facts := goodFacts(t)
-			facts.GatheredAt = t0.Add(time.Hour - time.Minute)
+			facts.GatheredAt = t0.Add(9 * time.Minute)
 			cfg := failingWrites(f, tc.failures, "/repos/o/r/issues/")
-			cfg.Now, cfg.Rebaser = func() time.Time { return t0.Add(time.Hour) }, r
+			cfg.Now, cfg.Rebaser = func() time.Time { return t0.Add(10 * time.Minute) }, r
 			res, err := publish(t, cfg, files(t, facts, clean(t)))
 			if err == nil || res.Action != "" || len(r.asked) != 1 {
 				t.Fatalf("the run whose comment write fails: %+v, %v, asked %q", res, err, r.asked)
@@ -515,12 +530,173 @@ func TestRebaseAskSurvivesAFailedCommentWrite(t *testing.T) {
 			if want := map[int]int{1: 1, 2: 0}[tc.failures]; !ok || len(m.AskedRebase) != want {
 				t.Errorf("marker asked_rebase %q (parsed %t), want %d head(s)", m.AskedRebase, ok, want)
 			}
-			if _, err := heldRun(t, f, t0.Add(2*time.Hour), headA, &recorder{}, r, false); err != nil {
+			// Still in the hold's first hour, where one ask is due: made
+			// again only when nothing remembered it.
+			if _, err := heldRun(t, f, t0.Add(20*time.Minute), headA, &recorder{}, r, false); err != nil {
 				t.Fatal(err)
 			}
 			if len(r.asked) != tc.asks {
 				t.Errorf("asked %d times in all, want %d", len(r.asked), tc.asks)
 			}
 		})
+	}
+}
+
+// How many asks a hold may have had: one at once, one more for each hour
+// it has lasted, three at most, and only the first for a hold that has
+// not begun by the clock.
+func TestRebaseAsksDue(t *testing.T) {
+	for _, tc := range []struct {
+		lasted time.Duration
+		want   int
+	}{
+		{-time.Hour, 1},
+		{0, 1},
+		{time.Hour - time.Nanosecond, 1},
+		{time.Hour, 2},
+		{2*time.Hour - time.Nanosecond, 2},
+		{2 * time.Hour, 3},
+		{3 * time.Hour, 3},
+		{1000 * time.Hour, 3},
+		{time.Duration(1<<63 - 1), 3},
+	} {
+		if got := rebaseAsksDue(t0, t0.Add(tc.lasted)); got != tc.want {
+			t.Errorf("a hold of %s: %d asks due, want %d", tc.lasted, got, tc.want)
+		}
+	}
+	if got := rebaseAsksDue(time.Time{}, t0); got != 1 {
+		t.Errorf("a hold with no beginning: %d asks due, want 1", got)
+	}
+	// As far apart as two times can be: the difference does not wrap.
+	if got := rebaseAsksDue(time.Unix(-1<<40, 0), time.Unix(1<<40, 0)); got != 3 {
+		t.Errorf("a hold longer than a Duration holds: %d asks due, want 3", got)
+	}
+	if got := rebaseAsks([]string{headA, headB, headA}, headA); got != 2 {
+		t.Errorf("rebaseAsks = %d, want 2", got)
+	}
+	// The gate's comment (heldLead), the README and amendment 85 spell
+	// these out in words.
+	if maxRebaseAsks != 3 || rebaseAskEvery != time.Hour {
+		t.Errorf("%d asks, %s apart: the comment, the README and the spec say three, an hour apart", maxRebaseAsks, rebaseAskEvery)
+	}
+	if maxRebaseAsks*3 > maxNotified {
+		t.Errorf("the marker's list (%d) holds fewer than three heads' asks (%d each)", maxNotified, maxRebaseAsks)
+	}
+}
+
+// One ask in a run, however many are due: a hold whose first ask came
+// late (a token given later, an ask that failed) is asked for at each of
+// the next runs, not three times in one.
+func TestRebaseAsksOneInARun(t *testing.T) {
+	f, r := newFake(t), &rebases{}
+	// The hold begins with no token to ask with.
+	if _, err := heldRun(t, f, t0, headA, &recorder{}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	for i, step := range []struct {
+		after time.Duration
+		asks  int
+	}{
+		{6 * time.Hour, 1},
+		{10 * time.Hour, 2},
+		{14 * time.Hour, 3},
+		{18 * time.Hour, 3},
+	} {
+		if _, err := heldRun(t, f, t0.Add(step.after), headA, &recorder{}, r, false); err != nil {
+			t.Fatal(err)
+		}
+		if len(r.asked) != step.asks {
+			t.Fatalf("run %d: asked %d times in all, want %d", i, len(r.asked), step.asks)
+		}
+		m, ok := parseMarker(f.gateComment(testPR))
+		if !ok || rebaseAsks(m.AskedRebase, headA) != step.asks || len(m.AskedRebase) != step.asks || !m.HeldSince.Equal(t0) {
+			t.Errorf("run %d: marker asked_rebase %q, held since %s (parsed %t)", i, m.AskedRebase, m.HeldSince, ok)
+		}
+	}
+}
+
+// The second ask is remembered like the first when the comment that would
+// say so cannot be written: the marker that is there gets the head once
+// more, and a run in the same hour of the hold does not make it again.
+func TestSecondRebaseAskSurvivesAFailedCommentWrite(t *testing.T) {
+	f, r := newFake(t), &rebases{}
+	if _, err := heldRun(t, f, t0, headA, &recorder{}, r, false); err != nil || len(r.asked) != 1 {
+		t.Fatalf("the first run: asked %q, %v", r.asked, err)
+	}
+	f.compare = compared(1, named("go.sum")...)
+	facts := goodFacts(t)
+	facts.GatheredAt = t0.Add(time.Hour - time.Minute)
+	cfg := failingWrites(f, 1, "/repos/o/r/issues/")
+	cfg.Now, cfg.Rebaser = func() time.Time { return t0.Add(time.Hour) }, r
+	if res, err := publish(t, cfg, files(t, facts, clean(t))); err == nil || res.Action != "" || len(r.asked) != 2 {
+		t.Fatalf("the run whose comment write fails: %+v, %v, asked %q", res, err, r.asked)
+	}
+	if m, ok := parseMarker(f.gateComment(testPR)); !ok || !reflect.DeepEqual(m.AskedRebase, []string{headA, headA}) {
+		t.Errorf("marker asked_rebase %q (parsed %t), want the head twice", m.AskedRebase, ok)
+	}
+	if _, err := heldRun(t, f, t0.Add(90*time.Minute), headA, &recorder{}, r, false); err != nil || len(r.asked) != 2 {
+		t.Errorf("a run in the same hour: asked %d times in all, %v, want 2", len(r.asked), err)
+	}
+}
+
+// The owner's notification, a day into the hold, says how many times the
+// gate asked for the head.
+func TestHeldNoticeCountsTheAsks(t *testing.T) {
+	f, r, rec := newFake(t), &rebases{}, &recorder{}
+	if _, err := heldRun(t, f, t0, headA, rec, r, false); err != nil || len(rec.got) != 0 {
+		t.Fatalf("the first run: %v, notifications %+v", err, rec.got)
+	}
+	now := t0.Add(25 * time.Hour)
+	f.compare = compared(1, named("go.sum")...)
+	facts := goodFacts(t)
+	facts.GatheredAt = now.Add(-time.Minute)
+	cfg := f.config(now, rec)
+	cfg.Scheduled, cfg.Rebaser = true, r
+	if res, err := publish(t, cfg, files(t, facts, clean(t))); err != nil || res.Action != ActionWait || !res.Held || len(r.asked) != 2 {
+		t.Fatalf("a day later: %+v, %v, asked %q", res, err, r.asked)
+	}
+	if len(rec.got) != 1 || !strings.Contains(rec.got[0].Body, "The gate has asked Dependabot to rebase it, twice for this head.") {
+		t.Errorf("notifications %+v", rec.got)
+	}
+	body := f.gateComment(testPR)
+	if !strings.Contains(body, "The gate has asked Dependabot to rebase this pull request, twice for this head,") ||
+		!strings.Contains(body, "up to 3 times for a head") || strings.Contains(body, "asks once for a head") {
+		t.Errorf("the comment:\n%s", body)
+	}
+	if visible := body[strings.Index(body, "\n"):]; strings.Contains(visible, "@") {
+		t.Errorf("the comment says \"@\":\n%s", body)
+	}
+}
+
+// Amendment 85 adds no member to the marker: a head is in asked_rebase
+// once for each ask, which the build before it (v0.3.0) reads as a head
+// it asked for. That build reads no marker with a member it does not know
+// and would lose every veto and first-seen time the comment kept, so the
+// members a marker is written with are pinned here.
+func TestMarkerOfRepeatedAsksIsTheOldMarkers(t *testing.T) {
+	mk := marker{Outcome: ActionWait, Head: headA, HeldSince: t0, AskedRebase: []string{headB, headA, headA, headA}}
+	got, ok := parseMarker(mk.String())
+	if !ok || !reflect.DeepEqual(got.AskedRebase, mk.AskedRebase) {
+		t.Fatalf("read back asked_rebase %q (parsed %t)", got.AskedRebase, ok)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSuffix(strings.TrimPrefix(mk.String(), "<!-- dep-review:v2 "), " -->"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &members); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"asked_at", "asked_rebase", "asks", "cache", "deadline", "fingerprint", "first_seen", "head", "held_since",
+		"not_before", "notified", "notified_failed", "notified_held", "notified_unread", "outcome", "vetoes_forgotten",
+	}
+	var names []string
+	for name := range members {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, want) {
+		t.Errorf("the marker's members are\n%q, want v0.3.0's\n%q", names, want)
 	}
 }
