@@ -1,0 +1,12 @@
+{
+  "method": "GET",
+  "url": "https://ghcr.io/token?scope=repository%3Aastral-sh%2Fuv%3Apull\u0026service=ghcr.io",
+  "note": "the pull token is replaced by a placeholder",
+  "status": 200,
+  "header": {
+    "Content-Type": "application/json"
+  },
+  "body": {
+    "token": "recorded-anonymous-token"
+  }
+}

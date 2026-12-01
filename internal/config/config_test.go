@@ -45,8 +45,10 @@ func specDefaults() Config {
 				"github.com/microsoft/", "github.com/microsoftgraph/",
 				"go.opentelemetry.io/"},
 			GitHubActions: []string{"actions/", "github/", "docker/", "astral-sh/"},
-			Docker:        []string{"docker.io/library/", "gcr.io/distroless/"},
-			NPM:           []string{"tailwindcss", "@tailwindcss/"},
+			Docker: []string{"docker.io/library/", "gcr.io/distroless/",
+				"ghcr.io/astral-sh/", "ghcr.io/zizmorcore/", "ghcr.io/opentofu/",
+				"ghcr.io/terraform-linters/", "ghcr.io/google/osv-scanner"},
+			NPM: []string{"tailwindcss", "@tailwindcss/"},
 		},
 		// The IDs are what GitHub reported for the two repositories on
 		// 2026-11-23 (gh api repos/<owner>/<repo> --jq '.id, .owner.id').

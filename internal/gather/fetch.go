@@ -57,8 +57,9 @@ const (
 	classifySource = "classify"
 	changesSource  = "git: the paths that differ between the merge base and the head"
 	// ownUnread is the detail of a read that was not prepared because the
-	// update is the gate owner's own workflow. The comment quotes it.
-	ownUnread = "nothing of the gate owner's own workflow is read: it is accepted on where its commit comes from, and no model is asked"
+	// update is the gate owner's own workflow or action. The comment
+	// quotes it.
+	ownUnread = "nothing of the gate owner's own workflow or action is read: it is accepted on where its commit comes from, and no model is asked"
 )
 
 // ScriptsOffSource is the Source of the fact Changes.ScriptsOff makes. An
@@ -287,7 +288,8 @@ func (f Fetch) gather(ctx context.Context, chunks string, classified allow.Fact,
 			u.Prepared.Detail = "the pull request's shape does not hold, so nothing it names was fetched"
 		case pr.Ecosystem == allow.GitHubActions && u.Own.Holds():
 			// Accepted on where its commit comes from (spec section 11,
-			// amendment 60): nothing is fetched and no model is asked.
+			// amendments 60 and 82): nothing is fetched and no model is
+			// asked.
 			u.Prepared.Detail = ownUnread
 		case !named && u.Bound.Unavailable && u.Bound.Source != "":
 			// The pin's own source was asked and did not answer, so there is

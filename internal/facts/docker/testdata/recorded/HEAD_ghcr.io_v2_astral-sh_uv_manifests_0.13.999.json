@@ -1,0 +1,8 @@
+{
+  "method": "HEAD",
+  "url": "https://ghcr.io/v2/astral-sh/uv/manifests/0.13.999",
+  "status": 404,
+  "header": {
+    "Content-Type": "application/json"
+  }
+}

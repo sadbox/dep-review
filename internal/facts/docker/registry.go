@@ -21,13 +21,15 @@ import (
 // HEAD, which Docker Hub does not count as a pull), on Docker Hub when
 // the tag was last pushed, and on GCR whether the manifest is marked
 // deprecated and when it was uploaded, which is shown and is no
-// first-seen time. It never downloads a manifest body, a config, a layer
-// or any other blob.
+// first-seen time. ghcr.io is asked for the digest and nothing else: it
+// has no time for a tag and no deprecation mark (spec section 11,
+// amendment 83). It never
+// downloads a manifest body, a config, a layer or any other blob.
 //
 // Every URL is one of a fixed few, built here from parts that passed
 // fromLineRe. Nothing a registry answers chooses where the next request
-// goes: redirects are not followed, and the token endpoint is Docker
-// Hub's own, not whatever a WWW-Authenticate header names.
+// goes: redirects are not followed, and a token endpoint is Docker Hub's
+// own or ghcr.io's own, not whatever a WWW-Authenticate header names.
 
 const (
 	// userAgent says what the client does and nothing about whose it is:
@@ -72,8 +74,10 @@ var (
 type asker struct {
 	client *http.Client
 	sleep  func(ctx context.Context, d time.Duration) error
-	// hubTokens caches Docker Hub's anonymous pull token per repository.
-	hubTokens map[string]string
+	// hubTokens caches Docker Hub's anonymous pull token per repository,
+	// and ghcrTokens ghcr.io's.
+	hubTokens  map[string]string
+	ghcrTokens map[string]string
 	// gcrLists caches GCR's tag list per repository: it is megabytes, and
 	// one Dockerfile often pins several tags of one repository.
 	gcrLists map[string]gcrList
@@ -238,6 +242,18 @@ func (a *asker) ask(ctx context.Context, c change) (registryFacts, error) {
 		}
 		bearer = token
 		manifestURL = "https://registry-1.docker.io/v2/" + c.image.repo + "/manifests/" + c.toTag
+	case "ghcr.io":
+		// ghcr.io answers no manifest request without a token, a public
+		// image's included; the anonymous one comes from its own service.
+		token, why, unreachable, err := a.ghcrToken(ctx, c.image.repo)
+		if err != nil {
+			return registryFacts{}, err
+		}
+		if why != "" {
+			return unanswered(why, "GET https://ghcr.io/token", unreachable), nil
+		}
+		bearer = token
+		manifestURL = "https://ghcr.io/v2/" + c.image.repo + "/manifests/" + c.toTag
 	case "gcr.io":
 		// Public GCR repositories answer without a token.
 		manifestURL = "https://gcr.io/v2/" + c.image.repo + "/manifests/" + c.toTag
@@ -287,10 +303,25 @@ func (a *asker) ask(ctx context.Context, c change) (registryFacts, error) {
 	// Database has no container image ecosystem, and only GCR carries a
 	// deprecation mark.
 	served := fmt.Sprintf("the registry serves the pinned digest as tag %s now", c.toTag)
-	if c.image.registry == "docker.io" {
+	switch c.image.registry {
+	case "docker.io":
 		f.clean = allow.Yes(served+"; Docker Hub has no deprecation mark to read, and no advisory source covers container images", source)
 		f.firstSeen, err = a.hubFirstSeen(ctx, c.image.repo, c.toTag, c.toDigest)
 		return f, err
+	case "ghcr.io":
+		// Nothing more is asked, because nothing says when the tag was
+		// pointed at this digest. The registry has no time at all. GitHub's
+		// packages API dates a package version (created_at, updated_at),
+		// which is a manifest, and lists that version's tags with no time
+		// of their own; it also wants credentials for another owner's
+		// package. A version's date is no more a first-seen time than
+		// GCR's upload time is (amendment 49). So the fact is unknown, with
+		// the registry as its Source, and the publish job dates the pin
+		// from its own first evaluation of it, as it does a GCR image (spec
+		// section 11, amendments 38 and 83).
+		f.clean = allow.Yes(served+"; ghcr.io has no deprecation mark to read, and no advisory source covers container images", source)
+		f.firstSeen = unknownTime("ghcr.io gives no time for a tag to a client without credentials", source)
+		return f, nil
 	}
 	f.clean, f.firstSeen, err = a.gcrCleanAndFirstSeen(ctx, c.image.repo, c.toDigest, served)
 	return f, err
@@ -301,38 +332,52 @@ func (a *asker) ask(ctx context.Context, c change) (registryFacts, error) {
 // token; unreachable then says the token service was asked and did not
 // answer, as opposed to answering without one.
 func (a *asker) hubToken(ctx context.Context, repo string) (token, why string, unreachable bool, err error) {
-	if token, ok := a.hubTokens[repo]; ok {
+	return a.pullToken(ctx, a.hubTokens, "https://auth.docker.io/token", "registry.docker.io", "Docker Hub's token service", repo)
+}
+
+// ghcrToken is hubToken for ghcr.io, whose own token service gives an
+// anonymous pull token for a public image and answers 403 for one that
+// is private or does not exist, which is then no token.
+func (a *asker) ghcrToken(ctx context.Context, repo string) (token, why string, unreachable bool, err error) {
+	return a.pullToken(ctx, a.ghcrTokens, "https://ghcr.io/token", "ghcr.io", "ghcr.io's token service", repo)
+}
+
+// pullToken asks one registry's token service, at its fixed address, for
+// the anonymous pull token of one repository, and keeps it in cache. who
+// names the service in a fact's value.
+func (a *asker) pullToken(ctx context.Context, cache map[string]string, endpoint, service, who, repo string) (token, why string, unreachable bool, err error) {
+	if token, ok := cache[repo]; ok {
 		return token, "", false, nil
 	}
 	query := url.Values{
-		"service": {"registry.docker.io"},
+		"service": {service},
 		"scope":   {"repository:" + repo + ":pull"},
 	}
-	ans, err := a.do(ctx, http.MethodGet, "https://auth.docker.io/token?"+query.Encode(), "application/json", "", maxTokenBytes)
+	ans, err := a.do(ctx, http.MethodGet, endpoint+"?"+query.Encode(), "application/json", "", maxTokenBytes)
 	if err != nil {
 		return "", "", false, err
 	}
 	if ans.failed {
-		return "", ans.unreachable("Docker Hub's token service"), true, nil
+		return "", ans.unreachable(who), true, nil
 	}
 	if ans.status != http.StatusOK {
-		return "", fmt.Sprintf("Docker Hub's token service answered HTTP %d", ans.status), false, nil
+		return "", fmt.Sprintf("%s answered HTTP %d", who, ans.status), false, nil
 	}
 	var doc struct {
 		Token       string `json:"token"`
 		AccessToken string `json:"access_token"`
 	}
 	if ans.tooLarge || json.Unmarshal(ans.body, &doc) != nil {
-		return "", "Docker Hub's token service did not answer with a token", false, nil
+		return "", who + " did not answer with a token", false, nil
 	}
 	token = doc.Token
 	if token == "" {
 		token = doc.AccessToken
 	}
 	if !tokenRe.MatchString(token) {
-		return "", "Docker Hub's token service did not answer with a token", false, nil
+		return "", who + " did not answer with a token", false, nil
 	}
-	a.hubTokens[repo] = token
+	cache[repo] = token
 	return token, "", false, nil
 }
 

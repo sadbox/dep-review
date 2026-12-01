@@ -152,7 +152,7 @@ func TestPullRequestDir(t *testing.T) {
 // TestLiveOwn asks api.github.com about the two repositories the built-in
 // policy calls the gate owner's own (spec section 11, amendment 60), with
 // the IDs that policy records and tags they had on 2026-11-23. Both are
-// public. It is opt-in like TestLive: DEP_REVIEW_LIVE=1. About 20
+// public. It is opt-in like TestLive: DEP_REVIEW_LIVE=1. About 25
 // requests, none for a release or a release branch.
 func TestLiveOwn(t *testing.T) {
 	if os.Getenv("DEP_REVIEW_LIVE") == "" {
@@ -210,6 +210,23 @@ func TestLiveOwn(t *testing.T) {
 		mustHold(t, "Bound", u.Bound)
 		mustHold(t, "NoRegress", u.NoRegress)
 		mustHold(t, "Clean", u.Clean)
+	})
+	// Amendment 82: the same repository's action, as a caller pins it. The
+	// IDs in the lock entry are the list's.
+	t.Run("ci's action v0.5.0 to v0.7.0", func(t *testing.T) {
+		const ciV070 = "689eff768c2e7660a56a7d5fd0b3036f98fed161"
+		files := lockedBump("sadbox/ci", "v0.5.0", "v0.7.0", ciV050, ciV070, owner, ciID)
+		files[1] = file(ciPath,
+			"jobs:\n  build:\n    steps:\n      - uses: sadbox/ci/report-publish@v0.5.0\n",
+			"jobs:\n  build:\n    steps:\n      - uses: sadbox/ci/report-publish@v0.7.0\n")
+		u := gather(t, files, real)
+		mustHold(t, "Own", u.Own)
+		mustHold(t, "Bound", u.Bound)
+		mustHold(t, "NoRegress", u.NoRegress)
+		mustHold(t, "Clean", u.Clean)
+		if u.FirstSeen.Known() || u.FirstSeen.Source != "" {
+			t.Errorf("FirstSeen = %+v, want it not asked", u.FirstSeen)
+		}
 	})
 	t.Run("the tag names another commit", func(t *testing.T) {
 		// The comment says v0.1.9 and the commit is v0.1.8's.

@@ -151,11 +151,25 @@ type pin struct {
 	// the move, which is an action that another action uses. From which
 	// directory is then not known.
 	nested bool
-	// own: the pin is a reusable workflow of a repository on the policy's
-	// own list, read from the workflow line alone. actions.lock records
-	// nothing for a called workflow, so the commits are the line's and
-	// the IDs are the list's (spec section 11, amendment 60).
+	// own: the pin is of a repository on the policy's own list, and is
+	// accepted on where its commit comes from, unread. It is one of two
+	// things, or both when a release moves both in one pull request. A
+	// reusable workflow, read from the workflow line alone: actions.lock
+	// records nothing for a called workflow, so the commits are the line's
+	// and the IDs are the list's (spec section 11, amendment 60). Or an
+	// action pinned by tag, with the actions.lock entry every tag pin
+	// needs: the commits are the entry's, and the entry's IDs are the
+	// list's or there is no Shape (amendment 82).
 	own bool
+	// called: a changed line calls a reusable workflow of the own
+	// repository. It only words the Own fact.
+	called bool
+}
+
+// ownAction reports whether an own pin moves an action that actions.lock
+// records, as opposed to (or beside) a called workflow.
+func (p pin) ownAction() bool {
+	return p.own && (p.root || len(p.subPaths) > 0)
 }
 
 // usedDirs is every directory of the repository that the pull request's
@@ -241,6 +255,11 @@ type tagChange struct {
 	path string
 	// subPath is the directory after owner/repo, "" when there is none.
 	name, subPath, from, to string
+	// own: the line's owner/repo is an entry of the policy's own list,
+	// byte for byte, and ownEntry is that entry (spec section 11,
+	// amendment 82).
+	own      bool
+	ownEntry allow.OwnRepo
 }
 
 // changes is everything the changed lines say, before the files are
@@ -324,7 +343,7 @@ func (ch *changes) readUses(path string, base, head []string, policy allow.Polic
 				return where + ": an own reusable workflow is read only as a commit pin (@<commit> # vX.Y.Z) whose commit changes"
 			}
 			ch.own = append(ch.own, pin{name: b.name, from: b.version, to: h.version, oldCommit: b.commit, newCommit: h.commit,
-				ownerID: entry.OwnerID, repoID: entry.RepositoryID, where: where, own: true})
+				ownerID: entry.OwnerID, repoID: entry.RepositoryID, where: where, own: true, called: true})
 			continue
 		}
 		if b.commit != "" || h.commit != "" {
@@ -333,7 +352,12 @@ func (ch *changes) readUses(path string, base, head []string, policy allow.Polic
 			// again. Only a tag pin has an actions.lock entry to give them.
 			return where + ": the line pins a commit; only a tag pin that actions.lock records is read"
 		}
-		ch.tags = append(ch.tags, tagChange{where: where, path: path, name: b.name, subPath: b.subPath, from: b.version, to: h.version})
+		// A tag pin of a repository on the own list is an own action
+		// (amendment 82). The match is the one an own workflow's line gets:
+		// the whole owner/repo as the line spells it, byte for byte.
+		entry, isOwn := allow.OwnRepository(policy, b.name)
+		ch.tags = append(ch.tags, tagChange{where: where, path: path, name: b.name, subPath: b.subPath, from: b.version, to: h.version,
+			own: isOwn, ownEntry: entry})
 	}
 	return ""
 }
@@ -546,8 +570,11 @@ func (ch *changes) pins() ([]pin, string) {
 			if q.own != p.own {
 				// One update would be both read and accepted unread. GitHub
 				// takes owner/repo in any case, so the two spellings of a name
-				// are one repository here (spec section 11, amendment 76).
-				return p.where + ": the same repository and versions are pinned both as an action and as an own reusable workflow in this pull request"
+				// are one repository here (spec section 11, amendment 76). An
+				// own repository's action under the list's own spelling is
+				// own too and never gets here (amendment 82): what does is a
+				// line in another case, or an entry no workflow line names.
+				return p.where + ": the same repository and versions are pinned both as an action that is read and as the policy's own repository, which is not, in this pull request"
 			}
 			if q.name != p.name {
 				continue
@@ -566,6 +593,7 @@ func (ch *changes) pins() ([]pin, string) {
 			}
 			q.root = q.root || p.root
 			q.nested = q.nested || p.nested
+			q.called = q.called || p.called
 			return ""
 		}
 		pins = append(pins, p)
@@ -575,8 +603,9 @@ func (ch *changes) pins() ([]pin, string) {
 	// the action is used from, "" for the repository itself. line says a
 	// workflow line names the pin; without one the lockfile alone does,
 	// and it names no directory.
-	add := func(e *lockEntry, name, subPath, where string, line bool) string {
-		p := pin{name: name, from: e.from, to: e.to, oldCommit: e.oldCommit, newCommit: e.newCommit, ownerID: e.ownerID, repoID: e.repoID, where: where}
+	// own says the line's repository is on the policy's own list.
+	add := func(e *lockEntry, name, subPath, where string, line, own bool) string {
+		p := pin{name: name, from: e.from, to: e.to, oldCommit: e.oldCommit, newCommit: e.newCommit, ownerID: e.ownerID, repoID: e.repoID, where: where, own: own}
 		switch {
 		case !line:
 			p.nested = true
@@ -629,7 +658,15 @@ func (ch *changes) pins() ([]pin, string) {
 			return nil, t.where + ": this workflow's own list in actions.lock does not move to the tag the line names"
 		}
 		found.used = true
-		if problem := add(found, t.name, t.subPath, t.where, true); problem != "" {
+		// An own action is accepted unread, on the list's word for which
+		// repository the name is. The lockfile's word must be the same: IDs
+		// that differ mean the base commit's lock was written for another
+		// repository under this name, and that is not read as an ordinary
+		// action instead (spec section 11, amendment 82).
+		if t.own && (found.ownerID != t.ownEntry.OwnerID || found.repoID != t.ownEntry.RepositoryID) {
+			return nil, t.where + ": actions.lock records other IDs for this repository than the policy's own list has"
+		}
+		if problem := add(found, t.name, t.subPath, t.where, true, t.own); problem != "" {
 			return nil, problem
 		}
 	}
@@ -644,8 +681,10 @@ func (ch *changes) pins() ([]pin, string) {
 			return nil, e.where + ": the dependency entry moves a tag that no changed workflow line names"
 		}
 		// A commit-keyed entry is an action that a bumped action uses,
-		// moved in place. It is an update like any other.
-		if problem := add(e, e.old.name, "", e.where, false); problem != "" {
+		// moved in place. It is an update like any other, and it is read
+		// whatever repository it names: only a workflow's own line makes
+		// an own pin.
+		if problem := add(e, e.old.name, "", e.where, false, false); problem != "" {
 			return nil, problem
 		}
 	}

@@ -12,8 +12,9 @@ The full specification is [docs/v0.2-spec.md](docs/v0.2-spec.md).
 The default outcome is a person. Deterministic code grants a merge, from
 facts it takes from authoritative sources (the manifests at two commits,
 the registries, GitHub). A model reads the changed code and can only veto.
-One kind of update merges with nothing read: a reusable workflow of the
-gate owner's own repositories (see "The owner's own workflows" below).
+One kind of update merges with nothing read: a reusable workflow or an
+action of the gate owner's own repositories (see "The owner's own
+workflows" below).
 
 Deterministic code never tries to understand what a dependency's code
 does: there is no reachability analysis, no attribution, no build
@@ -135,14 +136,14 @@ from the pull request's title, body, labels or Dependabot's metadata:
 | Increase | `to` is a plain release above `from` (Go: a listed module may also move to a higher pseudo-version) |
 | Major | the leading version component changed (for an image, the tag's: a refresh under an unchanged tag is never a major, also when the tag is `latest` or another name that is not a version and nothing could be compared) |
 | Indirect | the repository's own manifest shows it does not declare the dependency: `// indirect` in `go.mod`, or in none of the root package's dependency maps in `package-lock.json` (Go and npm only) |
-| Bound | the pinned hash, commit or digest is what the registry reports now; for an action also that the repository has the IDs `actions.lock` records, or for an own workflow the IDs the policy records |
+| Bound | the pinned hash, commit or digest is what the registry reports now; for an action also that the repository has the IDs `actions.lock` records, or for an own workflow or action the IDs the policy records |
 | FirstSeen | when the version became public, by a clock the publisher cannot set; where the registry has none, when the gate first evaluated that exact pin (name, version and hash) on the pull request, which its comment remembers |
 | NameCreated | when the package name first appeared (new names only) |
-| Clean | still published; not retracted, yanked or deprecated; no malware advisory; no advisory on `to` that `from` did not have (an action used from a directory, `owner/repo/path`, is asked about under the repository's name and its own; an own workflow needs no published release) |
-| NoRegress | no new or changed install script; npm: in the tarball the install scripts (each hook's command as written), `gypfile` and `binding.gyp` beside every `package.json`, and every `.gypi` file, are the old tarball's, none new, changed or gone, while the other files those commands and a `binding.gyp` run are not compared, since the model reads them (none of this is asked where the repository turns install scripts off, see below); provenance not lost; Actions: the new commit descends from the old one, is on the default branch or `releases/v<major>` (an own workflow: the default branch only), and is what the tag resolves to |
+| Clean | still published; not retracted, yanked or deprecated; no malware advisory; no advisory on `to` that `from` did not have (an action used from a directory, `owner/repo/path`, is asked about under the repository's name and its own; an own workflow or action needs no published release) |
+| NoRegress | no new or changed install script; npm: in the tarball the install scripts (each hook's command as written), `gypfile` and `binding.gyp` beside every `package.json`, and every `.gypi` file, are the old tarball's, none new, changed or gone, while the other files those commands and a `binding.gyp` run are not compared, since the model reads them (none of this is asked where the repository turns install scripts off, see below); provenance not lost; Actions: the new commit descends from the old one, is on the default branch or `releases/v<major>` (an own workflow or action: the default branch only), and is what the tag resolves to |
 | SecurityFix | GitHub's Advisory Database has a reviewed advisory that affects `from`, not `to`, and names `to` as first patched version (Go and npm only: never an image, and never an action, whose tag can be moved after the advisory was reviewed) |
-| Own | Actions only: the update moves the commit pin of a reusable workflow in one of the gate owner's own repositories (`own_workflows`) |
-| Read | how much of the changed code the model was shown and answered for: full, partial, none, refused, or not applicable (Docker, and an own workflow). Two artifacts that hold the same files are full with no model asked, and the comment says so |
+| Own | Actions only: the update moves the commit pin of a reusable workflow, or the tag pin of an action that `actions.lock` records, in one of the gate owner's own repositories (`own_workflows`) |
+| Read | how much of the changed code the model was shown and answered for: full, partial, none, refused, or not applicable (Docker, and an own workflow or action). Two artifacts that hold the same files are full with no model asked, and the comment says so |
 | Veto | none, or a category and the lines the model quoted |
 
 A fact is in one of four states, and only the first contributes to a
@@ -170,8 +171,8 @@ With every fact holding, an update needs an age, measured from FirstSeen:
 | read in part, security fix | `min_age_hours` (72 h) |
 | read in part | `unread_age_days` (14 d) |
 | Docker (nothing is read) | `min_age_hours` (72 h) |
-| the owner's own workflow (nothing is read) | none |
-| major update of the owner's own workflow | person |
+| the owner's own workflow or action (nothing is read) | none |
+| major update of the owner's own workflow or action | person |
 | major update of a listed name, or of an indirect dependency | at least `major_age_days` (14 d) |
 | major update of an unlisted name the repository declares itself | person |
 | new name, unlisted | person unless read in full and the name is `new_name_age_days` (365 d) old |
@@ -187,8 +188,9 @@ advisory was reviewed. The comment still names the advisory, so the fix
 can be merged by hand. An image has no advisory source at all.
 
 Where a registry has no such clock (an Action release that is not
-immutable, most of all, and every gcr.io image: GCR dates the upload of
-a manifest, not the moment a tag was pointed at it), the age runs from
+immutable, most of all, every gcr.io image, since GCR dates the upload of
+a manifest and not the moment a tag was pointed at it, and every ghcr.io
+image, which gives no time at all), the age runs from
 the gate's first evaluation of the pin, not from the day the pull request
 was opened: Dependabot rewrites a grouped pull request in place, and a
 version it adds today is new today. A rebase keeps the pin's time;
@@ -212,8 +214,8 @@ no age and is not held up.
 |---|---|---|---|---|
 | Go modules | `golang.org/x/mod/modfile` on base and head `go.mod`; `go.sum` lines by exact shape; only `require` lines and the `go` line change, and no requirement is removed | `go mod download -json` in an empty module, checksum database on | index.golang.org | the module zips, from proxy.golang.org, checked against the `go.sum` hash |
 | npm | `npm ls --package-lock-only --ignore-scripts --offline` at base and head; lockfile v2 and v3 only; every lock entry has only the members npm writes, and a new version replaces one old version at the same lock paths and is not marked as bringing an `npm-shrinkwrap.json` | lock `integrity` equals the registry's and the downloaded bytes | registry `time[version]` | the tarballs, whose `package.json`, `binding.gyp` and `.gypi` files are also checked for install steps: npm's NoRegress holds only once they were, or where the repository turns install scripts off |
-| GitHub Actions | changed lines must be tag pin lines in a workflow (`uses: owner/repo@vX.Y.Z`) and the `actions.lock` entries that record them (lock schema `v0.0.3`), each tag line through its own workflow's list in the lock; or the commit pin line of the owner's own reusable workflow (`uses: owner/repo/.github/workflows/<file>.yml@<40 hex> # vX.Y.Z`) | the tag resolves to the pinned commit; repository and owner IDs unchanged | the release's `published_at` when the release is immutable; not asked for an own workflow | the action repository's tarball, `dist/` included, for an action that runs its repository's own files (`using: nodeNN` or `composite` where the workflows use it from); nothing of an own workflow |
-| Docker | changed lines must be `FROM` lines that name an official Docker Hub image by its bare name (`golang`) or a gcr.io image, differing only in tag and digest | the registry resolves the tag to the new digest now | Docker Hub `tag_last_pushed`; for a gcr.io image the gate's first evaluation of the pin | nothing |
+| GitHub Actions | changed lines must be tag pin lines in a workflow (`uses: owner/repo@vX.Y.Z`) and the `actions.lock` entries that record them (lock schema `v0.0.3`), each tag line through its own workflow's list in the lock; or the commit pin line of the owner's own reusable workflow (`uses: owner/repo/.github/workflows/<file>.yml@<40 hex> # vX.Y.Z`). A tag pin line of the owner's own action is read like any tag pin, and its lock entry must record the IDs the policy has | the tag resolves to the pinned commit; repository and owner IDs unchanged | the release's `published_at` when the release is immutable; not asked for an own workflow or action | the action repository's tarball, `dist/` included, for an action that runs its repository's own files (`using: nodeNN` or `composite` where the workflows use it from); nothing of an own workflow or action |
+| Docker | changed lines must be `FROM` lines that name an official Docker Hub image by its bare name (`golang`), or a gcr.io or ghcr.io image by its full name, differing only in tag and digest | the registry resolves the tag to the new digest now | Docker Hub `tag_last_pushed`; for a gcr.io or ghcr.io image the gate's first evaluation of the pin | nothing |
 
 Limits that send real pull requests to a person:
 
@@ -239,11 +241,15 @@ Limits that send real pull requests to a person:
   quoted keys, anchors, aliases or second document); a file that says it
   any other way, or no file, goes to a person too. A composite action
   can run other actions of its repository, so when one is used every
-  `action.yml` of the repository is held to this.
+  `action.yml` of the repository is held to this. None of this is looked
+  at for the owner's own action: nothing of it is fetched, its
+  `action.yml` included, so one that runs an image merges like any other
+  of the owner's (next section).
 - Docker images merge only from the list, and only when written as an
-  official Docker Hub image by its bare name or as a gcr.io image. Any
-  other spelling (`library/golang`, `grafana/grafana`, another registry)
-  is not read, whatever the list says.
+  official Docker Hub image by its bare name or as a gcr.io or ghcr.io
+  image by its full name. Any other spelling (`library/golang`,
+  `grafana/grafana`, another registry) is not read, whatever the list
+  says.
 - A Go update that removes a requirement (a move from `example.com/m/v2`
   to `/v3` does) or changes the `toolchain` line.
 - An npm update whose tarball adds, changes or drops an install script, a
@@ -285,10 +291,12 @@ Limits that send real pull requests to a person:
 ## The owner's own workflows
 
 A caller pins this gate, and the shared CI workflows, as reusable
-workflows by commit:
+workflows by commit, and uses the shared CI's actions by tag, with the
+repository's entry in `actions.lock`:
 
 ```
     uses: sadbox/dep-review/.github/workflows/gate.yml@<40 hex> # vX.Y.Z
+      - uses: sadbox/ci/report-publish@vX.Y.Z
 ```
 
 The gate's owner publishes those, and ruled that the gate trusts them. A
@@ -301,10 +309,13 @@ to no other: `sadbox/ci` and `sadbox/dep-review`, each named whole and
 with the repository ID and owner ID GitHub gave it. There is no prefix
 and no entry for an owner or an organisation. What must hold:
 
-- Identity, Shape and ChecksConfigured, as for every pull request. The
-  line keeps its repository and its workflow file; only the commit and
-  the version in the comment move, and no other line changes with it.
-  A tag pin of such a workflow is not read.
+- Identity, Shape and ChecksConfigured, as for every pull request. A
+  workflow's line keeps its repository and its workflow file; only the
+  commit and the version in the comment move, and no other line changes
+  with it. A tag pin of such a workflow is not read. An action's line
+  keeps its repository and directory; only the tag moves, with the
+  `actions.lock` entry every tag pin needs, and that entry must record
+  the two IDs the list has. A commit pin of such an action is not read.
 - Increase, from the two versions.
 - Bound: the tag of the new version, in the repository with exactly
   those two IDs, resolves to the new commit. A look-alike name, a
@@ -314,16 +325,18 @@ and no entry for an owner or an organisation. What must hold:
   repository's default branch. A release branch does not count, and a
   commit that only a fork has is on no branch.
 - Clean: no advisory names it. A release is not asked for.
-- Not a major. A major version of an own workflow always goes to a
-  person, listed or not: that is how a release says that callers may
-  have to change with it.
+- Not a major. A major version of an own workflow or action always goes
+  to a person, listed or not: that is how a release says that callers
+  may have to change with it.
 
-An action in the same (grouped) pull request is read and aged by its own
-rules. Everything about a reusable workflow of any other repository is
-as before: a person.
+An action of any other repository in the same (grouped) pull request is
+read and aged by its own rules. Everything about a reusable workflow of
+any other repository is as before: a person.
 
 What this trusts and does not check: that only the owner can put a
-version tag on those two default branches. A gate release reaches every
+version tag on those two default branches. An own action runs as steps
+of the caller's job, with that job's token and whatever its steps are
+given, and it too is unread. A gate release reaches every
 caller unread, and no pull request runs the new gate before it merges
 (a new CI workflow is run by the caller's required checks). So a gate
 release that changes `gate.yml`'s inputs or secrets has to be a new
@@ -360,11 +373,13 @@ The list names the publishers whose major updates and new packages may
 merge, and the only Docker images that may. A major update of a
 dependency the repository does not declare itself (one that a parent
 pulls in) needs no entry. An entry ending in `/` is a
-namespace; any other entry is a name and everything below it. Matching is
+namespace; any other entry is a name and everything below it (for an
+image the name alone: what is below an image's name is another image). Matching is
 exact and case-sensitive, with no wildcards. A Docker entry is matched
-against `docker.io/library/<name>` for an official image and
-`gcr.io/<repository>` for a gcr.io image; no other image is read, so an
-entry for one (`docker.io/your-org/`) never matches.
+against `docker.io/library/<name>` for an official image, and against
+the name as written for a gcr.io or ghcr.io image
+(`gcr.io/<repository>`, `ghcr.io/<owner>/<name>`); no other image is
+read, so an entry for one (`docker.io/your-org/`) never matches.
 
 To list a publisher, add the entry to `defaults.json` and to the block in
 section 5 of [the spec](docs/v0.2-spec.md) (a test holds the two
@@ -380,7 +395,9 @@ private repository uses.
                  "github.com/microsoft/", "github.com/microsoftgraph/",
                  "go.opentelemetry.io/"],
   "github_actions": ["actions/", "github/", "docker/", "astral-sh/"],
-  "docker": ["docker.io/library/", "gcr.io/distroless/"],
+  "docker": ["docker.io/library/", "gcr.io/distroless/",
+               "ghcr.io/astral-sh/", "ghcr.io/zizmorcore/", "ghcr.io/opentofu/",
+               "ghcr.io/terraform-linters/", "ghcr.io/google/osv-scanner"],
   "npm": ["tailwindcss", "@tailwindcss/"]
 }
 ```
@@ -584,8 +601,8 @@ and it then gets no status, comment or notification.
 - Who may push to `dependabot/` branches beyond what GitHub's rules say:
   the ruleset's bypass list is not visible to the gate.
 - A wrong answer from a source the gate trusts: the Go checksum database
-  and index, the npm registry, Docker Hub, GCR, GitHub's API and its
-  Advisory Database.
+  and index, the npm registry, Docker Hub, GCR, ghcr.io, GitHub's API
+  and its Advisory Database.
 
 ## Trust boundaries
 
@@ -611,7 +628,8 @@ and it then gets no status, comment or notification.
   verdicts file, matched by content hash. The one read that counts
   without a verdict is of two artifacts that hold the same files, where
   there is nothing to show a model and the facts file says so. The one
-  update that merges with no read at all is the owner's own workflow:
+  update that merges with no read at all is the owner's own workflow or
+  action:
   the facts file says `own`, and publish takes that only for a name on
   the list built into its own binary. publish
   believes the facts only about the pull request and head that classify

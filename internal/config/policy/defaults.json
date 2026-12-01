@@ -12,7 +12,9 @@
                    "github.com/microsoft/", "github.com/microsoftgraph/",
                    "go.opentelemetry.io/"],
     "github_actions": ["actions/", "github/", "docker/", "astral-sh/"],
-    "docker": ["docker.io/library/", "gcr.io/distroless/"],
+    "docker": ["docker.io/library/", "gcr.io/distroless/",
+               "ghcr.io/astral-sh/", "ghcr.io/zizmorcore/", "ghcr.io/opentofu/",
+               "ghcr.io/terraform-linters/", "ghcr.io/google/osv-scanner"],
     "npm": ["tailwindcss", "@tailwindcss/"]
   },
   "own_workflows": [

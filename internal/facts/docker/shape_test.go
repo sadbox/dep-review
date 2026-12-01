@@ -33,6 +33,11 @@ func TestParseFromLine(t *testing.T) {
 		{"FROM golang:127@" + digestA, "golang", "127", true},
 		{"FROM a_b.c__d-e:tag_1.2-3@" + digestA, "a_b.c__d-e", "tag_1.2-3", true},
 		{"FROM gcr.io/a_b/c__d/e-f.g:tag_1.2-3@" + digestA, "gcr.io/a_b/c__d/e-f.g", "tag_1.2-3", true},
+		// A ghcr.io image by its full name: an owner and what is below it
+		// (spec section 11, amendment 83).
+		{"FROM ghcr.io/example/app:1@" + digestA, "ghcr.io/example/app", "1", true},
+		{"FROM ghcr.io/astral-sh/uv:0.13.10@" + digestA + " AS uv", "ghcr.io/astral-sh/uv", "0.13.10", true},
+		{"FROM ghcr.io/a_b/c__d/e-f.g:tag_1.2-3@" + digestA, "ghcr.io/a_b/c__d/e-f.g", "tag_1.2-3", true},
 		// A bare name is an official image whatever it looks like.
 		{"FROM gcr.io:1@" + digestA, "gcr.io", "1", true},
 
@@ -46,7 +51,11 @@ func TestParseFromLine(t *testing.T) {
 		{line: "FROM a/b/c:1@" + digestA},
 		{line: "FROM index.docker.io/library/golang:1.27@" + digestA},
 		{line: "FROM registry-1.docker.io/library/golang:1.27@" + digestA},
-		{line: "FROM ghcr.io/example/app:1@" + digestA},
+		// ghcr.io with no owner, or in another case, is not its shape.
+		{line: "FROM ghcr.io/app:1@" + digestA},
+		{line: "FROM GHCR.io/example/app:1@" + digestA},
+		{line: "FROM ghcr.io/Example/app:1@" + digestA},
+		{line: "FROM ghcr.io.example.com/example/app:1@" + digestA},
 		{line: "FROM quay.io/prometheus/prometheus:3.2@" + digestA},
 		{line: "FROM localhost/app:1@" + digestA},
 		{line: "FROM localhost:5000/app:1@" + digestA},
@@ -131,6 +140,9 @@ func TestNewImage(t *testing.T) {
 		{"gcr.io/distroless/static-debian12", "gcr.io/distroless/static-debian12"},
 		{"gcr.io/a/b/c", "gcr.io/a/b/c"},
 		{"gcr.io", "docker.io/library/gcr.io"},
+		{"ghcr.io/astral-sh/uv", "ghcr.io/astral-sh/uv"},
+		{"ghcr.io/a/b/c", "ghcr.io/a/b/c"},
+		{"ghcr.io", "docker.io/library/ghcr.io"},
 	}
 	for _, tc := range tests {
 		if got := newImage(tc.written).Name(); got != tc.name {
@@ -226,7 +238,7 @@ func TestReadShape(t *testing.T) {
 		{name: "image changed", files: []facts.File{file("Dockerfile",
 			"FROM golang:1.26@"+digestA+"\n", "FROM golang-evil:1.27@"+digestB+"\n")}, why: "something other than the tag and the digest"},
 		{name: "registry added", files: []facts.File{file("Dockerfile",
-			"FROM golang:1.26@"+digestA+"\n", "FROM docker.io/library/golang:1.27@"+digestB+"\n")}, why: "at head it is not a FROM line pinned by digest in the accepted shape (an official Docker Hub image by its bare name, or a gcr.io image)"},
+			"FROM golang:1.26@"+digestA+"\n", "FROM docker.io/library/golang:1.27@"+digestB+"\n")}, why: "at head it is not a FROM line pinned by digest in the accepted shape (an official Docker Hub image by its bare name, or a gcr.io or ghcr.io image by its full name)"},
 		{name: "namespace added", files: []facts.File{file("Dockerfile",
 			"FROM golang:1.26@"+digestA+"\n", "FROM evil/golang:1.27@"+digestB+"\n")}, why: "at head it is not a FROM line pinned by digest"},
 		{name: "a Docker Hub image that is not official", files: []facts.File{file("Dockerfile",

@@ -1,0 +1,9 @@
+{
+  "method": "HEAD",
+  "url": "https://ghcr.io/v2/astral-sh/uv/manifests/0.13.10",
+  "status": 200,
+  "header": {
+    "Content-Type": "application/vnd.oci.image.index.v1+json",
+    "Docker-Content-Digest": "sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f"
+  }
+}

@@ -15,12 +15,15 @@ import (
 // case letters and digits, separated by ".", "_", "__" or dashes.
 const nameComponent = `[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*`
 
-// The two ways of writing an image name that are read: a gcr.io image by
-// its full name, and an official Docker Hub image by its bare name. Which
-// registry and repository any other spelling means is for Docker's own
-// defaulting rules to say, and they are not ported here: such a line does
-// not match.
-const imageName = `(?:gcr\.io/` + nameComponent + `(?:/` + nameComponent + `)*|` + nameComponent + `)`
+// The three ways of writing an image name that are read: a gcr.io image
+// and a ghcr.io image by their full names, and an official Docker Hub
+// image by its bare name. A ghcr.io name has an owner and at least one
+// more component (spec section 11, amendment 83). Which registry and
+// repository any other spelling means is for Docker's own defaulting
+// rules to say, and they are not ported here: such a line does not match.
+const imageName = `(?:gcr\.io/` + nameComponent + `(?:/` + nameComponent + `)*|` +
+	`ghcr\.io/` + nameComponent + `(?:/` + nameComponent + `)+|` +
+	nameComponent + `)`
 
 // fromLineRe is the one line shape the gatherer reads:
 //
@@ -46,7 +49,7 @@ const shapeSource = "Dockerfile lines at the base and head commits"
 // notFromLine is the refusal of a changed line that does not match. It
 // names the images that are read, the part of the shape a person is
 // least likely to guess.
-const notFromLine = "it is not a FROM line pinned by digest in the accepted shape (an official Docker Hub image by its bare name, or a gcr.io image)"
+const notFromLine = "it is not a FROM line pinned by digest in the accepted shape (an official Docker Hub image by its bare name, or a gcr.io or ghcr.io image by its full name)"
 
 // fromLine is one line that matched fromLineRe.
 type fromLine struct {
@@ -74,8 +77,8 @@ func parseFromLine(line []byte) (fromLine, bool) {
 
 // image is an image name split the way a registry is asked for it.
 type image struct {
-	registry string // "docker.io" or "gcr.io"
-	repo     string // "library/golang", "distroless/static-debian12"
+	registry string // "docker.io", "gcr.io" or "ghcr.io"
+	repo     string // "library/golang", "distroless/static-debian12", "astral-sh/uv"
 }
 
 // Name is registry/repository: what the policy list is matched against.
@@ -86,6 +89,9 @@ func (im image) Name() string { return im.registry + "/" + im.repo }
 func newImage(name string) image {
 	if repo, ok := strings.CutPrefix(name, "gcr.io/"); ok {
 		return image{registry: "gcr.io", repo: repo}
+	}
+	if repo, ok := strings.CutPrefix(name, "ghcr.io/"); ok {
+		return image{registry: "ghcr.io", repo: repo}
 	}
 	return image{registry: "docker.io", repo: "library/" + name}
 }

@@ -744,7 +744,7 @@ func TestContextEnds(t *testing.T) {
 // image whose registry it does not work out, a pin without a tag, a Shape
 // that does not hold.
 func TestNotAsked(t *testing.T) {
-	const notRead = "it is not a FROM line pinned by digest in the accepted shape (an official Docker Hub image by its bare name, or a gcr.io image)"
+	const notRead = "it is not a FROM line pinned by digest in the accepted shape (an official Docker Hub image by its bare name, or a gcr.io or ghcr.io image by its full name)"
 	tests := []struct {
 		name  string
 		files []facts.File
@@ -756,7 +756,7 @@ func TestNotAsked(t *testing.T) {
 	}{
 		// Which registry these names mean is Docker's to say: the lines are
 		// not of the shape.
-		{name: "ghcr.io", files: oneLine("ghcr.io/example/app:1.2@"+digestA, "ghcr.io/example/app:1.3@"+digestB), shape: notRead},
+		{name: "ghcr.io with no owner", files: oneLine("ghcr.io/app:1.2@"+digestA, "ghcr.io/app:1.3@"+digestB), shape: notRead},
 		{name: "quay.io", files: oneLine("quay.io/prometheus/prometheus:3.1@"+digestA, "quay.io/prometheus/prometheus:3.2@"+digestB), shape: notRead},
 		{name: "a private registry with a port", files: oneLine("registry.example.com:5000/app:1@"+digestA, "registry.example.com:5000/app:2@"+digestB), shape: notRead},
 		{name: "an alias of Docker Hub", files: oneLine("index.docker.io/library/golang:1.26@"+digestA, "index.docker.io/library/golang:1.27@"+digestB), shape: notRead},

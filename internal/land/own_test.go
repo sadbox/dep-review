@@ -11,7 +11,7 @@ import (
 
 // ownDetail is the fetch job's sentence for a read it did not prepare
 // because the update is the gate owner's own workflow.
-const ownDetail = "nothing of the gate owner's own workflow is read: it is accepted on where its commit comes from, and no model is asked"
+const ownDetail = "nothing of the gate owner's own workflow or action is read: it is accepted on where its commit comes from, and no model is asked"
 
 // ownUpdate is the commit pin of a workflow of name as the fetch job
 // writes it when the Actions gatherer calls it own: every fact about
@@ -48,11 +48,11 @@ func ownFacts(t *testing.T, updates ...wire.Update) wire.Facts {
 // not accepted.
 func TestCommentSaysOwnWorkflowWasNotRead(t *testing.T) {
 	const (
-		ownLead  = "**Own workflow, not read.** `sadbox/ci` `v1.2.3` to `v1.3.0`: accepted as the gate owner's own workflow, unread: nothing of it was read, no model was asked about it and no age was asked of it."
-		ownLine  = "Does not hold the pull request back: accepted as the gate owner's own workflow, unread: nothing of it was read"
+		ownLead  = "**Own workflow or action, not read.** `sadbox/ci` `v1.2.3` to `v1.3.0`: accepted as the gate owner's own workflow or action, unread: nothing of it was read, no model was asked about it and no age was asked of it."
+		ownLine  = "Does not hold the pull request back: accepted as the gate owner's own workflow or action, unread: nothing of it was read"
 		ownRow   = "| Own | `yes` | `sadbox/ci is on the policy's own list, and the line pins one of its workflow files by commit` | `policy list own_workflows` |"
 		readRow  = "| Read | `not-applicable` | `nothing: " + ownDetail + "` | `the facts file` |"
-		accepted = "accepted as the gate owner's own workflow"
+		accepted = "accepted as the gate owner's own workflow or action"
 	)
 	// An action in the same pull request, read under keyA.
 	action := func(age time.Duration) wire.Update {
@@ -78,7 +78,7 @@ func TestCommentSaysOwnWorkflowWasNotRead(t *testing.T) {
 			// enough from.
 			not: []string{"the gate had nothing to show one", "the model raised no veto", "| Veto |", "the verdicts file", "Old enough from"}},
 		{name: "merged, the gate's own pin", updates: []wire.Update{ownUpdate("sadbox/dep-review")}, verdicts: noVerdicts, action: ActionMerged,
-			has: []string{"**Own workflow, not read.** `sadbox/dep-review` `v1.2.3` to `v1.3.0`: " + accepted + ", unread"}},
+			has: []string{"**Own workflow or action, not read.** `sadbox/dep-review` `v1.2.3` to `v1.3.0`: " + accepted + ", unread"}},
 		// The model's clause is about the action it was asked about; the
 		// own workflow beside it gets its own paragraph.
 		{name: "merged beside an action that was read", updates: []wire.Update{ownUpdate("sadbox/ci"), action(100 * time.Hour)}, verdicts: clean, action: ActionMerged,
@@ -92,7 +92,7 @@ func TestCommentSaysOwnWorkflowWasNotRead(t *testing.T) {
 		// section still says what it is.
 		{name: "waiting for an action beside it", updates: []wire.Update{ownUpdate("sadbox/ci"), action(time.Hour)}, verdicts: clean, action: ActionWait,
 			has: []string{"**Waiting until", ownLine, ownRow},
-			not: []string{"**Own workflow, not read.**"}},
+			not: []string{"**Own workflow or action, not read.**"}},
 
 		// Not accepted: nothing says it was.
 		{name: "a major", updates: []wire.Update{major}, verdicts: noVerdicts, action: ActionPerson,

@@ -110,7 +110,8 @@ the `go` line of `go.mod`.
   imports `internal/replay` (`TestOnlyReplayReadsAPolicyWithoutFloors`).
 - **`listed` and `own_workflows` grant.** A `listed` entry lets a publisher's major updates and new
   names merge, and only a listed image merges at all. An `own_workflows` entry grants a merge with
-  nothing read and no age, so it names one whole repository with its two numeric IDs. Every entry
+  nothing read and no age to that repository's reusable workflows and its actions, so it names one
+  whole repository with its two numeric IDs. Every entry
   is public. The steps for a change are in [Configuration](README.md#configuration).
 - **The model's question is hashed.** The prompt (`internal/veto/prompt.md`), the answer schema, the
   wording of the request, and `model` and `effort` make up a fingerprint (`Fingerprint` in

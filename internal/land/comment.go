@@ -626,8 +626,9 @@ func heldLead(v view) string {
 // merge. The model raised no veto only where it was asked. Nothing of an
 // image is read, and two artifacts that hold the same files have nothing
 // to read: neither is put before a model, and the clause holds for both.
-// An own workflow is not put before one either, and there the gate did
-// have something to show: ownSaid says so in a paragraph of its own.
+// An own workflow or action is not put before one either, and there the
+// gate did have something to show: ownSaid says so in a paragraph of its
+// own.
 func modelSaid(v view) string {
 	own := false
 	for i, u := range v.ev.file.Facts.Updates {
@@ -643,21 +644,24 @@ func modelSaid(v view) string {
 }
 
 // ownWorkflow reports whether update i is one the gate accepts as the
-// gate owner's own workflow, unread: allow.Decide's test (spec section
-// 11, amendment 60).
+// gate owner's own workflow or action, unread: allow.Decide's test (spec
+// section 11, amendments 60 and 82). The facts say which of the two it
+// is in the Own row; the sentences here are the same for both.
 func ownWorkflow(v view, i int) bool {
 	return v.ev.Facts.Ecosystem == allow.GitHubActions && i < len(v.ev.Facts.Updates) && v.ev.Facts.Updates[i].Own.Holds()
 }
 
 // ownAccepted is what the comment says of an update that was accepted as
-// the gate owner's own workflow. Such an update merges with nothing read
+// the gate owner's own workflow or action. Such an update merges with
+// nothing read
 // and no age, and the comment must not leave that to be worked out from
 // the fact table.
-const ownAccepted = "accepted as the gate owner's own workflow, unread: nothing of it was read, no model was asked about it and no age was asked of it. " +
+const ownAccepted = "accepted as the gate owner's own workflow or action, unread: nothing of it was read, no model was asked about it and no age was asked of it. " +
 	"The gate checked where its commit comes from (the repository by its IDs, the tag, the default branch, the old pin) and not what it does"
 
 // ownSaid is the paragraph the lead of a decision to merge owes every
-// update that was accepted as the gate owner's own workflow, or "". The
+// update that was accepted as the gate owner's own workflow or action, or
+// "". The
 // decision is to merge, so every update whose Own holds was accepted.
 func ownSaid(v view) string {
 	var names []string
@@ -669,7 +673,7 @@ func ownSaid(v view) string {
 	if len(names) == 0 {
 		return ""
 	}
-	return "\n**Own workflow, not read.** " + strings.Join(names, " and ") + ": " + ownAccepted + ".\n"
+	return "\n**Own workflow or action, not read.** " + strings.Join(names, " and ") + ": " + ownAccepted + ".\n"
 }
 
 // A fact's four states, as the tables show them.
