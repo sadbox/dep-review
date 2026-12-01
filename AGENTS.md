@@ -48,7 +48,8 @@ the `go` line of `go.mod`.
   has to be a new major. On v0 there is none, and the owner's ruling is deliberate (spec amendment
   86): a release whose change a caller may leave undone (an optional input or secret) stays on v0
   and goes to every caller in a pull request of the owner's that moves the pin and makes the
-  caller's change with it; one a caller must make waits for v1. See
+  caller's change with it. One a caller must make is not covered by the ruling and waits for v1.
+  See
   [The owner's own workflows](README.md#the-owners-own-workflows).
 - This repository runs the gate on itself (`.github/workflows/dep-review.yaml`): its own Dependabot
   pull requests (Go modules and Actions) are decided by the release of `gate.yml` that workflow pins,
