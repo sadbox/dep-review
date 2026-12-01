@@ -34,7 +34,7 @@ jobs:
   # of the fixture, and an advisory on one would fail npm audit or
   # osv-scanner for no change.
   lint:
-    uses: sadbox/ci/.github/workflows/lint.yml@359d60377cc875e8370724de433e72493c6d33b1 # v0.2.0
+    uses: sadbox/ci/.github/workflows/lint.yml@689eff768c2e7660a56a7d5fd0b3036f98fed161 # v0.7.0
     permissions:
       contents: read
     with:
