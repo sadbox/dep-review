@@ -46,8 +46,9 @@ the `go` line of `go.mod`.
   read and no age. In the README's words, a gate release reaches every caller unread, and no pull
   request runs the new gate before it merges. A release that changes `gate.yml`'s inputs or secrets
   has to be a new major. On v0 there is none, and the owner's ruling is deliberate (spec amendment
-  86): such a release stays on v0 and goes to every caller in a pull request of the owner's that
-  moves the pin and makes the caller's change with it. See
+  86): a release whose change a caller may leave undone (an optional input or secret) stays on v0
+  and goes to every caller in a pull request of the owner's that moves the pin and makes the
+  caller's change with it; one a caller must make waits for v1. See
   [The owner's own workflows](README.md#the-owners-own-workflows).
 - This repository runs the gate on itself (`.github/workflows/dep-review.yaml`): its own Dependabot
   pull requests (Go modules and Actions) are decided by the release of `gate.yml` that workflow pins,

@@ -632,7 +632,7 @@ func heldLead(v view) string {
 	switch {
 	case v.res.Action != ActionWait && asked:
 		// The deadline: nothing more is tried for this head.
-		wayOut = "The gate asked Dependabot to rebase this pull request, and this head stayed. " +
+		wayOut = "The gate asked Dependabot to rebase this pull request " + times(asks) + ", and this head stayed. " +
 			"Ask Dependabot to rebase it again, or look at what the merge would give and merge by hand. The gate does not look at this head again."
 	case v.res.Action != ActionWait:
 		wayOut = "Ask Dependabot to rebase the pull request, or look at what the merge would give and merge by hand. " +

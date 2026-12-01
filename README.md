@@ -350,9 +350,12 @@ caller unread, and no pull request runs the new gate before it merges
 release that changes `gate.yml`'s inputs or secrets has to be a new
 major. While both repositories are on v0 there are no majors, and that
 safeguard does nothing. The owner's ruling for v0 (2026-12-01): every
-caller is the owner's, so such a release stays on v0 and the owner
-carries it to each caller in a pull request that moves the pin and makes
-the caller's change with it, as v0.3.0 and its new secret went out.
+caller is the owner's, so a release whose change a caller may leave
+undone (an optional input or secret) stays on v0, and the owner carries
+it to each caller in a pull request that moves the pin and makes the
+caller's change with it, as v0.3.0 and its new secret went out. A change
+a caller must make with the pin waits for v1: the bare pin can reach a
+caller first, and merges unread.
 
 ## Configuration
 

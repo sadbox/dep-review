@@ -428,13 +428,31 @@ func TestRebaseIsNotAskedForAPullRequestThatChanged(t *testing.T) {
 	}
 }
 
-// A head that was asked for and stayed is a person's at the deadline: one
-// command in all, and a comment that says it was asked and promises no
-// more.
+// A head that was asked for and stayed is a person's at the deadline:
+// nobody is asked then, and the comment says how many times it was asked
+// and promises no more.
 func TestHeldToTheDeadlineAfterAnAsk(t *testing.T) {
+	for _, tc := range []struct {
+		runs  []time.Duration // the runs that held it, before the deadline
+		times string
+	}{
+		{[]time.Duration{0}, "once"},
+		{[]time.Duration{0, time.Hour, 2 * time.Hour, 3 * time.Hour}, "3 times"},
+	} {
+		t.Run(tc.times, func(t *testing.T) { heldToTheDeadline(t, tc.runs, tc.times) })
+	}
+}
+
+func heldToTheDeadline(t *testing.T, runs []time.Duration, times string) {
 	f, r := newFake(t), &rebases{}
-	if res, err := heldRun(t, f, t0, headA, &recorder{}, r, false); err != nil || res.Action != ActionWait || len(r.asked) != 1 {
-		t.Fatalf("the first run: %+v, %v, asked %q", res, err, r.asked)
+	for _, after := range runs {
+		if res, err := heldRun(t, f, t0.Add(after), headA, &recorder{}, r, false); err != nil || res.Action != ActionWait {
+			t.Fatalf("the run at %s: %+v, %v", after, res, err)
+		}
+	}
+	asks := min(len(runs), maxRebaseAsks)
+	if len(r.asked) != asks {
+		t.Fatalf("asked %q before the deadline, want %d asks", r.asked, asks)
 	}
 	now := t0.Add(7 * 24 * time.Hour)
 	f.compare = compared(1, named("go.sum")...)
@@ -446,11 +464,11 @@ func TestHeldToTheDeadlineAfterAnAsk(t *testing.T) {
 	if err != nil || res.Action != ActionPerson || res.Decision.Reasons[0] != allow.ReasonBaseChangedDeadline {
 		t.Fatalf("at the deadline: %+v, %v", res, err)
 	}
-	if len(r.asked) != 1 {
-		t.Errorf("asked %d times in all, want once", len(r.asked))
+	if len(r.asked) != asks {
+		t.Errorf("asked %d times in all, want %d: nobody is asked at the deadline", len(r.asked), asks)
 	}
 	body := f.gateComment(testPR)
-	if !strings.Contains(body, "The gate asked Dependabot to rebase this pull request, and this head stayed.") ||
+	if !strings.Contains(body, "The gate asked Dependabot to rebase this pull request "+times+", and this head stayed.") ||
 		!strings.Contains(body, "The gate does not look at this head again.") ||
 		strings.Contains(body, "next run tries again") || strings.Contains(body, "The gate has asked") {
 		t.Errorf("the comment at the deadline:\n%s", body)
