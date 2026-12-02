@@ -45,9 +45,15 @@ the `go` line of `go.mod`.
 - A Dependabot pull request that moves that pin in a caller can merge with nothing of the update
   read and no age. In the README's words, a gate release reaches every caller unread, and no pull
   request runs the new gate before it merges. A release that changes `gate.yml`'s inputs or secrets
-  has to be a new major. See [The owner's own workflows](README.md#the-owners-own-workflows).
-- This repository does not run the gate on itself: its own Dependabot pull requests (Go modules and
-  Actions) are read and merged by hand (`.github/dependabot.yml`).
+  has to be a new major. On v0 there is none, and the owner's ruling is deliberate (spec amendment
+  86): a release whose change a caller may leave undone (an optional input or secret) stays on v0
+  and goes to every caller in a pull request of the owner's that moves the pin and makes the
+  caller's change with it. One a caller must make is not covered by the ruling and waits for v1.
+  See
+  [The owner's own workflows](README.md#the-owners-own-workflows).
+- This repository runs the gate on itself (`.github/workflows/dep-review.yaml`): its own Dependabot
+  pull requests (Go modules and Actions) are decided by the release of `gate.yml` that workflow pins,
+  not by the code on the branch. See [What it does not catch](README.md#what-it-does-not-catch).
 - `examples/` holds the two workflows a caller copies. The rest of a caller's setup is in
   [Using it in a repository](README.md#using-it-in-a-repository).
 
@@ -97,7 +103,7 @@ the `go` line of `go.mod`.
     and has no tools.
   - `publish` alone has the gate app's token, a secret or an environment. It asks no model and puts
     no untrusted text in a shell. The rebase token, where a repository has one, is a user's: one step
-    gets it under its own name, for the one comment that asks Dependabot to rebase a held pull
+    gets it under its own name, for the comment that asks Dependabot to rebase a held pull
     request, and it is never `GH_TOKEN`.
   - No `${{ }}` expression stands inside a `run:` script: a value reaches a shell through `env:`.
   - `TestNoContainers` fails on the words docker, podman, gvisor, runsc and sandbox anywhere in the
