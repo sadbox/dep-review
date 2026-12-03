@@ -354,9 +354,10 @@ caller is the owner's, so a release whose change a caller may leave
 undone (an optional input or secret) stays on v0, and the owner carries
 it to each caller in a pull request that moves the pin and makes the
 caller's change with it, as v0.3.0 and its new secret went out. A change
-a caller must make with the pin is not covered by that ruling: the bare
-pin can reach a caller first, and merges unread. Until the owner rules
-on it, it waits for v1 (spec amendment 86).
+a caller must make with the pin is not released on v0: the bare pin can
+reach a caller first, and merges unread, and that caller's gate then
+cannot run. It waits for v1, where the pin goes to a person (the owner's
+ruling of 2026-12-03, spec amendments 86 and 87).
 
 ## Configuration
 
