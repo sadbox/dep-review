@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -878,12 +879,83 @@ func TestLookAgain(t *testing.T) {
 		t.Error("fetch runs without classify's word")
 	}
 
-	main, again := readExample(t, "dep-review.yaml"), readExample(t, "dep-review-look-again.yaml")
+	lookAgainCallers(t, "examples/", readExample(t, "dep-review.yaml"), readExample(t, "dep-review-look-again.yaml"))
+}
+
+// This repository's own two callers are the examples with its values: the
+// workflow that looks again is checked as the example is, so that losing
+// its input, its events or its group fails here and not by pull requests
+// waiting a day again. It also has to wait for a workflow that exists: a
+// renamed one would start no run, and nothing else would say so.
+func TestOwnLookAgainCaller(t *testing.T) {
+	const dir = "../../.github/workflows/"
+	read := func(name string) string {
+		t.Helper()
+		b, err := os.ReadFile(dir + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	again := read("dep-review-look-again.yaml")
+	lookAgainCallers(t, ".github/workflows/", read("dep-review.yaml"), again)
+
+	names := map[string]bool{}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		// The two extensions GitHub takes a workflow from.
+		if ext := filepath.Ext(e.Name()); ext != ".yml" && ext != ".yaml" {
+			continue
+		}
+		b, err := os.ReadFile(dir + e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m := regexp.MustCompile(`(?m)^name: (.+)$`).FindSubmatch(b); m != nil {
+			names[workflowName(string(m[1]))] = true
+		}
+	}
+	m := regexp.MustCompile(`(?m)^    workflows: \[(.*)\]$`).FindStringSubmatch(again)
+	if m == nil {
+		t.Fatal("no workflows line")
+	}
+	for _, name := range strings.Split(m[1], ",") {
+		if name = workflowName(name); !names[name] {
+			t.Errorf("it waits for a workflow named %q, and no workflow of this repository has that name", name)
+		}
+	}
+}
+
+// workflowName is a workflow's name as GitHub reads it from one line of
+// YAML, a `name:` value or an entry of a `workflows: [...]` list: without
+// the quotes YAML allows around it, and without a comment after it.
+func workflowName(s string) string {
+	s = strings.TrimSpace(s)
+	for _, q := range []string{`"`, "'"} {
+		if strings.HasPrefix(s, q) {
+			if end := strings.Index(s[1:], q); end >= 0 {
+				return s[1 : 1+end]
+			}
+		}
+	}
+	if i := strings.Index(s, " #"); i >= 0 {
+		s = strings.TrimSpace(s[:i])
+	}
+	return s
+}
+
+// lookAgainCallers checks a pair of caller workflows, dep-review.yaml and
+// dep-review-look-again.yaml, read from where says.
+func lookAgainCallers(t *testing.T, where, main, again string) {
+	t.Helper()
 	if strings.Contains(main, "look_again") {
-		t.Error("examples/dep-review.yaml names look_again: with it no pull request would get a run of its own")
+		t.Errorf("%sdep-review.yaml names look_again: with it no pull request would get a run of its own", where)
 	}
 	if n := strings.Count(again, "\n      look_again: true\n"); n != 1 {
-		t.Errorf("examples/dep-review-look-again.yaml sets look_again: true %d times, want once", n)
+		t.Errorf("%sdep-review-look-again.yaml sets look_again: true %d times, want once", where, n)
 	}
 	// What starts it: another workflow finishing on one of Dependabot's
 	// branches, and a push to the default branch. No clock and no manual
@@ -899,24 +971,24 @@ func TestLookAgain(t *testing.T) {
 		"\n  push:\n    branches: [main]\n",
 	} {
 		if !strings.Contains(on, want) {
-			t.Errorf("examples/dep-review-look-again.yaml: its events lack %q", want)
+			t.Errorf("%sdep-review-look-again.yaml: its events lack %q", where, want)
 		}
 	}
 	for _, not := range []string{"schedule:", "workflow_dispatch:", "pull_request"} {
 		if strings.Contains(on, "\n  "+not) {
-			t.Errorf("examples/dep-review-look-again.yaml starts on %s", strings.TrimSuffix(not, ":"))
+			t.Errorf("%sdep-review-look-again.yaml starts on %s", where, strings.TrimSuffix(not, ":"))
 		}
 	}
 	// The workflows are named in full. A pattern would match this workflow
 	// and dep-review too, whose runs would then start runs of this one.
 	m := regexp.MustCompile(`(?m)^    workflows: \[(.*)\]$`).FindStringSubmatch(on)
 	if m == nil {
-		t.Fatal("examples/dep-review-look-again.yaml does not list its workflows on one line")
+		t.Fatalf("%sdep-review-look-again.yaml does not list its workflows on one line", where)
 	}
 	for _, name := range strings.Split(m[1], ",") {
-		name = strings.TrimSpace(name)
+		name = workflowName(name)
 		if name == "" || strings.ContainsAny(name, "*?+![]") || strings.HasPrefix(name, "dep-review") {
-			t.Errorf("examples/dep-review-look-again.yaml: workflow %q is a pattern or one of the gate's own", name)
+			t.Errorf("%sdep-review-look-again.yaml: workflow %q is a pattern or one of the gate's own", where, name)
 		}
 	}
 	// A concurrency group of its own, in which nothing is cancelled.
@@ -928,16 +1000,16 @@ func TestLookAgain(t *testing.T) {
 		return m[1]
 	}
 	if got := group(again); got != "dep-review-look-again" {
-		t.Errorf("examples/dep-review-look-again.yaml: concurrency group %q", got)
+		t.Errorf("%sdep-review-look-again.yaml: concurrency group %q", where, got)
 	}
 	if got := group(main); got == "" || !strings.Contains(got, "'schedule'") {
-		t.Errorf("examples/dep-review.yaml: concurrency group %q", got)
+		t.Errorf("%sdep-review.yaml: concurrency group %q", where, got)
 	}
 	// The call itself is dep-review.yaml's: the pin, the permissions, the
 	// secrets, and every value but the one that makes it look again.
 	pin := regexp.MustCompile(`(?m)^    uses: sadbox/dep-review/\.github/workflows/gate\.yml@[0-9a-f]{40} # v\S+$`)
 	if a, b := pin.FindString(main), pin.FindString(again); a == "" || a != b {
-		t.Errorf("the examples pin the gate differently: %q and %q", a, b)
+		t.Errorf("%sthe two callers pin the gate differently: %q and %q", where, a, b)
 	}
 	block := func(text, from, to string) string {
 		i := strings.Index(text, from)
@@ -959,7 +1031,7 @@ func TestLookAgain(t *testing.T) {
 	}
 	for _, part := range [][2]string{{"\n    permissions:\n", "\n    secrets:\n"}, {"\n    secrets:\n", "\n    with:\n"}} {
 		if a, b := block(main, part[0], part[1]), block(again, part[0], part[1]); a == "" || a != b {
-			t.Errorf("the examples differ from %q on:\n%s\nand\n%s", strings.TrimSpace(part[0]), a, b)
+			t.Errorf("%sthe two callers differ from %q on:\n%s\nand\n%s", where, strings.TrimSpace(part[0]), a, b)
 		}
 	}
 	with := func(text string) []string {
@@ -972,6 +1044,6 @@ func TestLookAgain(t *testing.T) {
 		return set
 	}
 	if a, b := with(main), with(again); len(a) == 0 || !slices.Equal(a, b) {
-		t.Errorf("the examples pass different values:\n%q\n%q", a, b)
+		t.Errorf("%sthe two callers pass different values:\n%q\n%q", where, a, b)
 	}
 }
