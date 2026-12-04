@@ -211,7 +211,7 @@ func Act(ctx context.Context, cfg Config, ev Evaluation) (Result, error) {
 		mk.Asks, mk.AskedAt = min(mk.Asks+1, maxAsks), ev.now
 	}
 	var notifyErr error
-	// askedNow: this run posted Dependabot's rebase command for the head.
+	// askedNow: this run posted Dependabot's command for the head.
 	askedNow := false
 	if msg, ok := notification(cfg, pr, res); ok {
 		notifyErr = notifyOnce(ctx, cfg, &mk.Notified, pr.Head, msg)
@@ -254,7 +254,7 @@ func Act(ctx context.Context, cfg Config, ev Evaluation) (Result, error) {
 	return res, errors.Join(statusErr, notifyErr)
 }
 
-// rememberAsk is for a run that posted Dependabot's rebase command for
+// rememberAsk is for a run that posted Dependabot's command for
 // head and then could not write the comment that remembers it: without
 // this the next run would not count that ask (spec section 11, amendments
 // 84 and 85). asks is how many the marker should have for head, this
