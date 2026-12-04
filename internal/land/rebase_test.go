@@ -254,7 +254,7 @@ func TestUserRebaser(t *testing.T) {
 		t.Fatalf("body %q: %v", got[0].body, err)
 	}
 	if got[0].method != http.MethodPost || got[0].path != "/repos/o/r/issues/7/comments" || got[0].auth != "Bearer a-users-token" ||
-		!reflect.DeepEqual(body, map[string]string{"body": "@dependabot rebase"}) {
+		!reflect.DeepEqual(body, map[string]string{"body": "@dependabot recreate"}) {
 		t.Errorf("request %+v, body %v", got[0], body)
 	}
 

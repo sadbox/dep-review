@@ -14,11 +14,16 @@ import (
 // request on the default branch as it is now. It is a constant: nothing
 // of a pull request, a dependency or a registry is ever put into it.
 //
+// The command is Dependabot's `recreate` and not its `rebase` (spec
+// section 11, amendment 89): Dependabot left `rebase` unanswered too
+// often. What is asked for is the same, a new head of the same pull
+// request, and the names here keep the word for it.
+//
 // A comment by the gate's app must never hold it. Dependabot would not
 // take it from an app (it answers "only users with push access can use
 // that command", to an app that merges in the repository too), and a
 // comment that held it would read as a command to anyone looking.
-const rebaseCommand = "@dependabot rebase"
+const rebaseCommand = "@dependabot recreate"
 
 // Rebaser asks Dependabot to rebuild a pull request whose merge the gate
 // holds because the default branch changed one of its files (spec section
@@ -26,8 +31,8 @@ const rebaseCommand = "@dependabot rebase"
 // push to the repository and from nobody else, so an implementation is
 // not the gate app's client.
 type Rebaser interface {
-	// AskRebase posts Dependabot's rebase command on pull request number
-	// of repo, and nothing else. An error means it was not posted.
+	// AskRebase posts rebaseCommand on pull request number of repo, and
+	// nothing else. An error means it was not posted.
 	AskRebase(ctx context.Context, repo string, number int) error
 }
 

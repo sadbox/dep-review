@@ -103,7 +103,7 @@ on:
       DEP_REVIEW_REBASE_TOKEN:
         description: >-
           Optional. A token of a user who can push to the repository, with
-          which publish posts Dependabot's rebase command, and nothing
+          which publish posts Dependabot's recreate command, and nothing
           else, as a comment on a pull request whose merge it holds because
           the default branch changed one of its files, up to three times
           for a head. Dependabot takes that command from a

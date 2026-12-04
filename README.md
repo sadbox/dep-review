@@ -75,8 +75,10 @@ conflict into a lock nobody proposed. The pull request waits
 (`base_changed`). Dependabot rebuilds it by itself only when the two
 changes conflict. Where the repository gives the gate a rebase token
 (`DEP_REVIEW_REBASE_TOKEN`, step 9 below), the gate asks: a comment
-with Dependabot's rebase command, from that user's token, at the first
-run that holds the head. Dependabot does not take every such comment, so
+with Dependabot's `recreate` command, which rebuilds the same pull
+request on the default branch as it is, from that user's token, at the
+first run that holds the head. Dependabot does not take every such
+comment (its `rebase` command went unanswered more often), so
 the gate asks again while the head stays, up to three times for a head:
 the second once the hold is an hour old, the third once it is two.
 Dependabot takes the command from a user and from no app, the
