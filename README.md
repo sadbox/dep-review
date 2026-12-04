@@ -32,7 +32,7 @@ readers is out of scope.
 | Outcome | When | What happens |
 |---|---|---|
 | merge | every fact holds, no veto, the default branch has not changed a file of the pull request, and GitHub accepts the merge | squash merge of exactly the head commit the facts are about |
-| wait | only time, CI, or a retry is missing | status `pending`; the scheduled run looks again |
+| wait | only time, CI, or a retry is missing | status `pending`; a later run looks again |
 | person | a fact is false or was never established, or the model raised a veto | status `failure`, one comment, one notification |
 
 The gate writes one comment per pull request, which leads with the
@@ -46,8 +46,23 @@ comment or the notification.
 The gate does not judge CI. It asks GitHub to merge with `sha=<head>`, and
 GitHub's rules decide; a refusal because required checks are pending or
 failing is a wait, and so is GitHub's "Base branch was modified" (another
-merge landed at the same moment; the next scheduled run asks again). Any
-other refusal is reported (status `error`) and not retried.
+merge landed at the same moment; the next run that looks again asks
+again). Any other refusal is reported (status `error`) and not retried.
+
+Three kinds of run look again at what waits. The scheduled run does, and
+it alone asks the model again. A manual dispatch does, on what the
+gate's comment remembers. A look-again run does what a manual dispatch
+does, by itself: where the repository has the second workflow
+(`examples/dep-review-look-again.yaml`), one starts when a workflow
+passes on one of Dependabot's branches and when the default branch
+moves. A merge GitHub refused while required checks ran then lands
+minutes after the last of them passes. A pull request whose age has been
+reached is decided at the first such run after it: merged, or, where a
+push changed one of its files, held and Dependabot asked to rebase it.
+GitHub starts scheduled runs late, by many hours at times, and
+what only the scheduled run does is as late: asking the model about a
+read it has not answered, and looking at all in a repository where
+nothing is pushed and no check passes.
 
 Before it asks, the gate looks at what the default branch has changed
 since the commit the pull request branches from. If that includes a file
@@ -471,6 +486,13 @@ schedule → gate.yml
                       its own comment remembers; then its own look
                       at the open PRs for a wait past its deadline
                       and a notification that was not sent
+manual dispatch → gate.yml
+a workflow passed on a Dependabot branch, or a push to the default branch
+  └─ caller's dep-review-look-again (optional) → gate.yml
+            build
+            refresh   as on the schedule
+            publish   as on the schedule, without reread's verdicts:
+                      no model is asked
 ```
 
 Publish jobs run one at a time in a repository and wait for each other
@@ -508,10 +530,21 @@ remember at all needs a person for good (`vetoes_forgotten`).
    Dependabot moves it. Set `app_slug` and the Anthropic IDs. The
    example runs the schedule every four hours; choose another if you
    like. Publish does not wait for checks: a merge the gate decides while
-   required checks are still running lands at the first scheduled run
-   after they pass, a security fix included. GitHub starts scheduled runs
-   late and may skip one, and a run with nothing to do costs about two
-   billed minutes.
+   required checks are still running lands at the first run that looks
+   again after they pass, a security fix included. GitHub starts
+   scheduled runs late, by many hours at times, and may skip one, and a
+   run with nothing to do costs about two billed minutes.
+
+   Optionally copy `examples/dep-review-look-again.yaml` as well, with
+   the same pin and the same values. Name in it the workflows that run
+   the repository's required checks, each by its full name, and the
+   default branch. A run of it starts when one of those workflows passes
+   on a Dependabot branch and when the default branch moves, and does
+   what a manual dispatch does, so a refused merge lands minutes after
+   the checks pass and not at the next scheduled run. Each run costs what
+   a scheduled one does. When several workflows finish together, GitHub
+   keeps one run waiting behind the one in progress and cancels the
+   rest; the one it keeps looks at everything.
 2. Create the environment `dep-review` (deployment branches: default
    branch only) with variable `DEP_REVIEW_APP_ID`, secret
    `DEP_REVIEW_APP_KEY` (the gate app's private key), and optionally
@@ -536,7 +569,8 @@ remember at all needs a person for good (`vetoes_forgotten`).
    the default branch as `ref`, an event that is `workflow_run` or
    `schedule` (`claims.event_name in ["workflow_run", "schedule"]`), and
    a `job_workflow_ref` of this repository's `gate.yml`. No other event:
-   the gate asks no model on a manual dispatch. The workflow uses no API
+   the gate asks no model on a manual dispatch, and none in a look-again
+   run, whichever event started it. The workflow uses no API
    key. While the rule does not admit `schedule`, a scheduled ask is
    denied, counts as a miss and is tried again later; nothing merges
    unread. An owner with more than one rule changes each: every
@@ -642,7 +676,9 @@ and it then gets no status, comment or notification.
 
 - **Default-branch code only.** `workflow_run` and `schedule` run the
   caller's workflow from the default branch, and every job runs the gate
-  built from the commit the caller pinned. Nothing from a pull request is
+  built from the commit the caller pinned. A look-again run starts on
+  `workflow_run` too, and on a `push` its workflow limits to the default
+  branch; publish's environment admits no other. Nothing from a pull request is
   executed: the change set is read from git objects, and artifacts are
   downloaded, verified against the pinned hash and diffed.
 - **Checksums between jobs.** Anything holding a run's runtime token can
@@ -694,6 +730,13 @@ and it then gets no status, comment or notification.
   was read. publish takes a verdict from reread's own artifact or from
   the comment, which it reads itself. A wrong list makes the model answer
   twice or leaves a read waiting; it cannot make a read count.
+- **A look-again run** is the scheduled path without reread. Of the
+  workflow run that started one, the gate reads one thing, in a job's
+  condition: whether it succeeded, which says only whether the run does
+  anything. classify, the one job that reads an event's payload, does
+  not run, and which pull requests are evaluated is the gate's own
+  reading of them, as on the schedule. Whoever can make a workflow pass
+  on a branch named `dependabot/...` can start such a run and no more.
 - **One app per owner.** The gate app's private key sits in the
   `dep-review` environment of every repository the app is installed on.
   Anyone who can get a workflow change onto one such repository's default
