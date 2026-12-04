@@ -58,8 +58,8 @@ named there finishes on one of Dependabot's branches and when the
 default branch moves. A merge GitHub refused while required checks ran
 then lands minutes after the last of those workflows passes. A required
 check that is none of theirs (a commit status, an app's check) starts no
-run, and a merge that waits for it alone waits for the next run of any
-kind. A pull request whose age has been
+run, and a merge that waits for it alone waits for the next run that
+looks again. A pull request whose age has been
 reached is decided at the first such run after it: merged, or, where a
 push changed one of its files, held and Dependabot asked to rebase it.
 GitHub starts scheduled runs late, by many hours at times, and
@@ -736,11 +736,13 @@ and it then gets no status, comment or notification.
   the comment, which it reads itself. A wrong list makes the model answer
   twice or leaves a read waiting; it cannot make a read count.
 - **A look-again run** is the scheduled path without reread, whatever
-  event the caller starts it on. The gate reads nothing of that event:
-  classify, the one job that reads an event's payload, does not run,
-  and which pull requests are evaluated is the gate's own reading of
-  them, as on the schedule. Whoever can have a named workflow finish on
-  a branch called `dependabot/...` can start such a run and no more.
+  event the caller starts it on. Nothing of that event says which pull
+  requests are evaluated or how one is decided: classify, the one job
+  that reads an event's payload, does not run, and the pull requests
+  are the gate's own reading of them, as on the schedule. publish takes
+  the repository's name from the event, as in any run. Whoever can have
+  a named workflow finish on a branch called `dependabot/...` can start
+  such a run and no more.
 - **One app per owner.** The gate app's private key sits in the
   `dep-review` environment of every repository the app is installed on.
   Anyone who can get a workflow change onto one such repository's default

@@ -31,8 +31,9 @@
 #     workflow sets) is a manual dispatch that an event starts: build,
 #     refresh and publish, and no model, whatever event the caller
 #     starts it on: both review jobs' conditions name the input. Nothing
-#     of the event is read. classify, the one job that reads an event's
-#     payload, does not run.
+#     of the event says which pull requests are evaluated or how one is
+#     decided: classify, the one job that reads an event's payload, does
+#     not run. publish takes the repository's name from it, as in any run.
 name: dep-review gate
 
 on:
@@ -422,7 +423,8 @@ jobs:
   # decides, as for an event.
   #
   # A manual dispatch runs it too, and so does a look-again run, whatever
-  # event started that one: this job reads nothing of the event.
+  # event started that one: nothing of the event says which pull requests
+  # this job evaluates.
   refresh:
     needs: build
     if: inputs.look_again || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
