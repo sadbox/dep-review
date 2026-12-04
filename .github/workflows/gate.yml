@@ -29,10 +29,10 @@
 #     job reads itself: never from fetch or refresh.
 #   - A look-again run (the look_again input, which the caller's second
 #     workflow sets) is a manual dispatch that an event starts: build,
-#     refresh and publish, and no model. Of the workflow run that
-#     started one, the gate reads one thing, in build's condition: how it
-#     ended, which says only whether the run does anything. classify, the
-#     one job that reads an event's payload, does not run.
+#     refresh and publish, and no model, whatever event the caller
+#     starts it on: both review jobs' conditions name the input. Nothing
+#     of the event is read. classify, the one job that reads an event's
+#     payload, does not run.
 name: dep-review gate
 
 on:
@@ -66,8 +66,7 @@ on:
           and not on a clock: a push to the default branch, and another
           workflow finishing on a Dependabot branch. Such a run does what
           a manual dispatch does: it evaluates again the pull requests
-          the gate left waiting, and asks no model. One that a workflow
-          run started does nothing unless that run succeeded.
+          the gate left waiting, and asks no model.
         type: boolean
         default: false
       anthropic_federation_rule_id:
@@ -125,16 +124,13 @@ jobs:
   # needs build, so skipping it skips the run (no billed minutes on every
   # push to every other PR). Any other conclusion still classifies.
   #
-  # A look-again run that another workflow's run started is the other way
-  # round: it runs only when that run succeeded. A required check that
-  # failed or was cancelled leaves the merge refused as it was, and the
-  # run that replaces it starts a look-again run of its own.
+  # A look-again run always runs, however the workflow run that started
+  # it ended. The caller's concurrency group keeps one run waiting, and a
+  # newer one takes its place: were a run for a cancelled or failed
+  # workflow run to do nothing, it could take the place of the run for a
+  # workflow run that passed, and nothing would look.
   build:
-    if: >-
-      (!inputs.look_again &&
-       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'skipped')) ||
-      (inputs.look_again &&
-       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'))
+    if: inputs.look_again || github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'skipped'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -341,8 +337,10 @@ jobs:
   # against the facts file's hashes and sends them.
   review:
     needs: [build, fetch]
-    # Only for an event's run. A scheduled run asks in reread.
-    if: github.event_name == 'workflow_run' && needs.fetch.outputs.review == 'true'
+    # Only for an event's run. A scheduled run asks in reread. Never in a
+    # look-again run, which a `workflow_run` event may start: fetch does
+    # not run there (it needs classify), and the condition says so itself.
+    if: github.event_name == 'workflow_run' && !inputs.look_again && needs.fetch.outputs.review == 'true'
     runs-on: ubuntu-26.04
     # `dep-review review` stops asking after 100 minutes and writes what
     # it has.
@@ -529,10 +527,9 @@ jobs:
     # Only for the schedule: the federation rule admits `workflow_run`
     # and `schedule` and no other event, so a manual dispatch asks no
     # model. This condition and that rule's list have to stay the same.
-    # A look-again run asks none either, also one a `workflow_run` event
-    # started: this job is the schedule's, and review needs fetch, which
-    # needs classify, which a look-again run does not run.
-    if: github.event_name == 'schedule' && needs.refresh.outputs.review == 'true'
+    # A look-again run asks none either, whatever event a caller starts
+    # it on, a schedule included.
+    if: github.event_name == 'schedule' && !inputs.look_again && needs.refresh.outputs.review == 'true'
     runs-on: ubuntu-26.04
     # `dep-review reread` stops asking after 100 minutes and writes what
     # it has.

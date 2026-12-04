@@ -13,7 +13,8 @@ on:
   # GitHub refused while required checks ran lands minutes after the last
   # of them passes. Name the workflows that run the repository's required
   # checks, each by its full name. A pattern (`*`) would also match this
-  # workflow and dep-review, and start runs in a loop.
+  # workflow and dep-review, and start runs in a loop. A required check
+  # that none of these workflows runs starts nothing when it turns green.
   #
   # zizmor reports every workflow_run trigger. This one is the gate's, as
   # dep-review.yaml's is: nothing of a pull request is run, and here not

@@ -222,7 +222,8 @@ func TestOnlyPublishHoldsSecrets(t *testing.T) {
 // and reread on a scheduled one. They alone have the OIDC token. Each
 // condition names its one event and cannot be forced with always(). The
 // two events are the ones the federation rule admits; a manual dispatch
-// runs neither.
+// runs neither, and a look-again run runs neither whatever event a
+// caller starts it on.
 func TestOnlyTheReviewJobsAskTheModel(t *testing.T) {
 	jobs := gateJobs(t)
 	for name, job := range jobs {
@@ -235,8 +236,8 @@ func TestOnlyTheReviewJobsAskTheModel(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]struct{ cond, needs string }{
-		"review": {"github.event_name == 'workflow_run' && needs.fetch.outputs.review == 'true'", "[build, fetch]"},
-		"reread": {"github.event_name == 'schedule' && needs.refresh.outputs.review == 'true'", "[build, refresh]"},
+		"review": {"github.event_name == 'workflow_run' && !inputs.look_again && needs.fetch.outputs.review == 'true'", "[build, fetch]"},
+		"reread": {"github.event_name == 'schedule' && !inputs.look_again && needs.refresh.outputs.review == 'true'", "[build, refresh]"},
 	} {
 		job := jobs[name]
 		if !strings.Contains(job, "\n    if: "+want.cond+"\n") {
@@ -788,17 +789,13 @@ func TestIgnoreEcosystemsPassed(t *testing.T) {
 }
 
 // A skipped trigger run (another author's PR) runs no gate job: build is
-// skipped, and every other job needs it. A look-again run that a workflow
-// run started runs none either unless that run succeeded.
+// skipped, and every other job needs it. A look-again run is never
+// skipped for how the workflow run that started it ended: in the
+// caller's concurrency group a run that did nothing could take the place
+// of the one run that waits, which may be the one that was needed.
 func TestSkippedTriggerRunsNothing(t *testing.T) {
 	jobs := gateJobs(t)
-	const cond = `
-    if: >-
-      (!inputs.look_again &&
-       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'skipped')) ||
-      (inputs.look_again &&
-       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'))
-`
+	const cond = "\n    if: inputs.look_again || github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'skipped'\n"
 	if !strings.Contains(jobs["build"], cond) {
 		t.Errorf("build's condition is not%s", cond)
 	}
@@ -839,9 +836,10 @@ func TestCheckoutsAreData(t *testing.T) {
 
 // A look-again run (spec section 11, amendment 88) is a manual dispatch
 // that an event starts. In gate.yml that is one optional input, which
-// only adds runs of refresh and takes classify away: no job that asks the
-// model, and nothing of publish, reads it. A caller that moves its pin
-// and adds nothing is left as it was (amendments 86 and 87).
+// adds runs of build and refresh and takes away classify and both jobs
+// that ask the model, on every event; nothing of publish reads it. A
+// caller that moves its pin and adds nothing is left as it was
+// (amendments 86 and 87).
 func TestLookAgain(t *testing.T) {
 	g := readGate(t)
 	call := g[strings.Index(g, "workflow_call:"):strings.Index(g, "\n    secrets:\n")]
@@ -858,16 +856,23 @@ func TestLookAgain(t *testing.T) {
 			cond = m
 		}
 		reads := strings.Contains(cond, "inputs.look_again")
-		if want := name == "build" || name == "classify" || name == "refresh"; reads != want {
+		if want := name != "fetch" && name != "publish"; reads != want {
 			t.Errorf("%s: its condition reads look_again: %v, want %v", name, reads, want)
+		}
+		// Only build and refresh run because of it; every other job that
+		// reads it is kept from running.
+		if adds := strings.Contains(cond, "inputs.look_again ||"); adds != (name == "build" || name == "refresh") {
+			t.Errorf("%s: its condition runs it for look_again: %v", name, adds)
+		}
+		if reads && name != "build" && name != "refresh" && !strings.Contains(cond, "&& !inputs.look_again") {
+			t.Errorf("%s: its condition does not keep it out of a look-again run", name)
 		}
 		if n := strings.Count(job, "inputs.look_again") - strings.Count(cond, "inputs.look_again"); n != 0 {
 			t.Errorf("%s reads look_again outside its condition", name)
 		}
 	}
-	// No model: review needs fetch, fetch needs classify and runs for its
-	// kinds alone, and classify does not run. reread is the schedule's
-	// (TestOnlyTheReviewJobsAskTheModel pins both conditions).
+	// fetch does not read it and does not run either: it needs classify
+	// and runs for its kinds alone.
 	if !strings.Contains(jobs["fetch"], "\n    needs: [build, classify]\n") ||
 		!strings.Contains(jobs["fetch"], "\n    if: >-\n      needs.classify.outputs.kind == 'dependabot' ||\n") {
 		t.Error("fetch runs without classify's word")
