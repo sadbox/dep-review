@@ -49,6 +49,19 @@ func gateJobs(t *testing.T) map[string]string {
 	return jobs
 }
 
+// callerExamples are the workflows under examples/ that call gate.yml:
+// the one every caller has, and the optional one whose runs look again.
+var callerExamples = []string{"dep-review.yaml", "dep-review-look-again.yaml"}
+
+func readExample(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile("../../examples/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 // The jobs, and which of the two paths each runs on. A job added to the
 // workflow has to be placed here, and with that in every test below.
 func TestJobs(t *testing.T) {
@@ -209,7 +222,8 @@ func TestOnlyPublishHoldsSecrets(t *testing.T) {
 // and reread on a scheduled one. They alone have the OIDC token. Each
 // condition names its one event and cannot be forced with always(). The
 // two events are the ones the federation rule admits; a manual dispatch
-// runs neither.
+// runs neither, and a look-again run runs neither whatever event a
+// caller starts it on.
 func TestOnlyTheReviewJobsAskTheModel(t *testing.T) {
 	jobs := gateJobs(t)
 	for name, job := range jobs {
@@ -222,8 +236,8 @@ func TestOnlyTheReviewJobsAskTheModel(t *testing.T) {
 		}
 	}
 	for name, want := range map[string]struct{ cond, needs string }{
-		"review": {"github.event_name == 'workflow_run' && needs.fetch.outputs.review == 'true'", "[build, fetch]"},
-		"reread": {"github.event_name == 'schedule' && needs.refresh.outputs.review == 'true'", "[build, refresh]"},
+		"review": {"github.event_name == 'workflow_run' && !inputs.look_again && needs.fetch.outputs.review == 'true'", "[build, fetch]"},
+		"reread": {"github.event_name == 'schedule' && !inputs.look_again && needs.refresh.outputs.review == 'true'", "[build, refresh]"},
 	} {
 		job := jobs[name]
 		if !strings.Contains(job, "\n    if: "+want.cond+"\n") {
@@ -237,11 +251,12 @@ func TestOnlyTheReviewJobsAskTheModel(t *testing.T) {
 		}
 	}
 	// The scheduled path is build, refresh, reread and publish. refresh
-	// runs for nothing else, asks no model, and says whether a read is
-	// left for one.
+	// runs for that, for a manual dispatch and for a look-again run
+	// (TestLookAgain), and for nothing else; it asks no model, and says
+	// whether a read is left for one.
 	refresh := jobs["refresh"]
-	if !strings.Contains(refresh, "\n    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'\n") {
-		t.Error("refresh's condition is not the schedule")
+	if !strings.Contains(refresh, "\n    if: inputs.look_again || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'\n") {
+		t.Error("refresh's condition is not the schedule, a manual dispatch or a look-again run")
 	}
 	if strings.Contains(refresh, `dep-review" review`) || strings.Contains(refresh, `dep-review" reread`) {
 		t.Error("refresh asks the model")
@@ -249,9 +264,10 @@ func TestOnlyTheReviewJobsAskTheModel(t *testing.T) {
 	if !strings.Contains(refresh, "      review: ${{ steps.refresh.outputs.review }}\n") {
 		t.Error("refresh does not say whether a read is left for the model")
 	}
-	// The event's jobs do not run on a schedule.
-	if !strings.Contains(jobs["classify"], "\n    if: github.event_name == 'workflow_run'\n") {
-		t.Error("classify's condition is not the workflow_run event")
+	// The event's jobs do not run on a schedule, nor in a look-again run,
+	// which a workflow_run event may have started.
+	if !strings.Contains(jobs["classify"], "\n    if: github.event_name == 'workflow_run' && !inputs.look_again\n") {
+		t.Error("classify's condition is not the workflow_run event outside a look-again run")
 	}
 	if !strings.Contains(jobs["fetch"], "\n    needs: [build, classify]\n") {
 		t.Error("fetch does not need classify")
@@ -412,12 +428,12 @@ func TestGateBinVerified(t *testing.T) {
 // `secrets: inherit`, and gate.yml uses no secret it does not declare.
 func TestSecretsExplicit(t *testing.T) {
 	g := readGate(t)
-	example, err := os.ReadFile("../../examples/dep-review.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if regexp.MustCompile(`(?m)^\s*secrets:\s*inherit\b`).Match(example) {
-		t.Error("examples/dep-review.yaml uses secrets: inherit")
+	examples := map[string]string{}
+	for _, name := range callerExamples {
+		examples[name] = readExample(t, name)
+		if regexp.MustCompile(`(?m)^\s*secrets:\s*inherit\b`).MatchString(examples[name]) {
+			t.Errorf("examples/%s uses secrets: inherit", name)
+		}
 	}
 	call := g[strings.Index(g, "workflow_call:"):strings.Index(g, "\npermissions:")]
 	declared := map[string]bool{}
@@ -430,8 +446,10 @@ func TestSecretsExplicit(t *testing.T) {
 		if !declared[want] {
 			t.Errorf("gate.yml does not declare secret %s", want)
 		}
-		if !strings.Contains(string(example), want+": ${{ secrets."+want+" }}") {
-			t.Errorf("the example does not pass %s explicitly", want)
+		for name, example := range examples {
+			if !strings.Contains(example, want+": ${{ secrets."+want+" }}") {
+				t.Errorf("examples/%s does not pass %s explicitly", name, want)
+			}
 		}
 	}
 	for _, m := range regexp.MustCompile(`secrets\.([A-Za-z0-9_]+)`).FindAllStringSubmatch(g, -1) {
@@ -706,12 +724,10 @@ func TestAppSlugPassed(t *testing.T) {
 	if !strings.Contains(stepOf(t, publish, "Decide, comment, merge"), "DEP_REVIEW_APP_SLUG: ${{ steps.app.outputs.app-slug }}") {
 		t.Error("publish does not take its own slug from the app token step")
 	}
-	example, err := os.ReadFile("../../examples/dep-review.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(example), "\n      app_slug: ") {
-		t.Error("the example does not set app_slug")
+	for _, name := range callerExamples {
+		if !strings.Contains(readExample(t, name), "\n      app_slug: ") {
+			t.Errorf("examples/%s does not set app_slug", name)
+		}
 	}
 }
 
@@ -726,17 +742,16 @@ func TestInputs(t *testing.T) {
 	for _, m := range regexp.MustCompile(`(?m)^      ([a-z_]+):$`).FindAllStringSubmatch(call, -1) {
 		got = append(got, m[1])
 	}
-	want := "trigger_workflow_path app_slug ignore_ecosystems anthropic_federation_rule_id anthropic_organization_id anthropic_workspace_id anthropic_service_account_id"
+	want := "trigger_workflow_path app_slug ignore_ecosystems look_again anthropic_federation_rule_id anthropic_organization_id anthropic_workspace_id anthropic_service_account_id"
 	if strings.Join(got, " ") != want {
 		t.Errorf("inputs %q, want %q", strings.Join(got, " "), want)
 	}
-	example, err := os.ReadFile("../../examples/dep-review.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range regexp.MustCompile(`(?m)^      (?:# )?([a-z_]+): `).FindAllStringSubmatch(string(example[strings.Index(string(example), "    with:\n"):]), -1) {
-		if !slices.Contains(got, m[1]) {
-			t.Errorf("the example sets %s, which is not an input", m[1])
+	for _, name := range callerExamples {
+		example := readExample(t, name)
+		for _, m := range regexp.MustCompile(`(?m)^      (?:# )?([a-z_]+): `).FindAllStringSubmatch(example[strings.Index(example, "    with:\n"):], -1) {
+			if !slices.Contains(got, m[1]) {
+				t.Errorf("examples/%s sets %s, which is not an input", name, m[1])
+			}
 		}
 	}
 }
@@ -774,12 +789,15 @@ func TestIgnoreEcosystemsPassed(t *testing.T) {
 }
 
 // A skipped trigger run (another author's PR) runs no gate job: build is
-// skipped, and every other job needs it.
+// skipped, and every other job needs it. A look-again run is never
+// skipped for how the workflow run that started it ended: in the
+// caller's concurrency group a run that did nothing could take the place
+// of the one run that waits, which may be the one that was needed.
 func TestSkippedTriggerRunsNothing(t *testing.T) {
 	jobs := gateJobs(t)
-	const cond = "if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'skipped'"
+	const cond = "\n    if: inputs.look_again || github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'skipped'\n"
 	if !strings.Contains(jobs["build"], cond) {
-		t.Errorf("build lacks %q", cond)
+		t.Errorf("build's condition is not%s", cond)
 	}
 	for name, job := range jobs {
 		if name != "build" && !regexp.MustCompile(`(?m)^    needs: (build|\[build[],])`).MatchString(job) {
@@ -813,5 +831,147 @@ func TestCheckoutsAreData(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A look-again run (spec section 11, amendment 88) is a manual dispatch
+// that an event starts. In gate.yml that is one optional input, which
+// adds runs of build and refresh and takes away classify and both jobs
+// that ask the model, on every event; nothing of publish reads it. A
+// caller that moves its pin and adds nothing is left as it was
+// (amendments 86 and 87).
+func TestLookAgain(t *testing.T) {
+	g := readGate(t)
+	call := g[strings.Index(g, "workflow_call:"):strings.Index(g, "\n    secrets:\n")]
+	i := strings.Index(call, "\n      look_again:\n")
+	if i < 0 || !strings.Contains(call[i:], "        type: boolean\n        default: false\n") {
+		t.Fatal("gate.yml does not declare an optional boolean look_again input that defaults to false")
+	}
+	jobs := gateJobs(t)
+	for name, job := range jobs {
+		// A job's text runs to the next job's name, so a comment about the
+		// input may stand in it: what counts is its condition.
+		var cond string
+		if m := regexp.MustCompile(`(?m)^    if: (?:>-\n(?:      .*\n)+|.*\n)`).FindString(job); m != "" {
+			cond = m
+		}
+		reads := strings.Contains(cond, "inputs.look_again")
+		if want := name != "fetch" && name != "publish"; reads != want {
+			t.Errorf("%s: its condition reads look_again: %v, want %v", name, reads, want)
+		}
+		// Only build and refresh run because of it; every other job that
+		// reads it is kept from running.
+		if adds := strings.Contains(cond, "inputs.look_again ||"); adds != (name == "build" || name == "refresh") {
+			t.Errorf("%s: its condition runs it for look_again: %v", name, adds)
+		}
+		if reads && name != "build" && name != "refresh" && !strings.Contains(cond, "&& !inputs.look_again") {
+			t.Errorf("%s: its condition does not keep it out of a look-again run", name)
+		}
+		if n := strings.Count(job, "inputs.look_again") - strings.Count(cond, "inputs.look_again"); n != 0 {
+			t.Errorf("%s reads look_again outside its condition", name)
+		}
+	}
+	// fetch does not read it and does not run either: it needs classify
+	// and runs for its kinds alone.
+	if !strings.Contains(jobs["fetch"], "\n    needs: [build, classify]\n") ||
+		!strings.Contains(jobs["fetch"], "\n    if: >-\n      needs.classify.outputs.kind == 'dependabot' ||\n") {
+		t.Error("fetch runs without classify's word")
+	}
+
+	main, again := readExample(t, "dep-review.yaml"), readExample(t, "dep-review-look-again.yaml")
+	if strings.Contains(main, "look_again") {
+		t.Error("examples/dep-review.yaml names look_again: with it no pull request would get a run of its own")
+	}
+	if n := strings.Count(again, "\n      look_again: true\n"); n != 1 {
+		t.Errorf("examples/dep-review-look-again.yaml sets look_again: true %d times, want once", n)
+	}
+	// What starts it: another workflow finishing on one of Dependabot's
+	// branches, and a push to the default branch. No clock and no manual
+	// dispatch, which are dep-review.yaml's, where a scheduled run also
+	// asks the model.
+	on := again[strings.Index(again, "\non:\n"):strings.Index(again, "\npermissions: {}\n")]
+	for _, want := range []string{
+		// With the comment that has zizmor pass the trigger, which the
+		// shared configuration does for dep-review.yaml by its name.
+		"\n  workflow_run: # zizmor: ignore[dangerous-triggers]\n",
+		"\n    types: [completed]\n",
+		"\n    branches: [\"dependabot/**\"]\n",
+		"\n  push:\n    branches: [main]\n",
+	} {
+		if !strings.Contains(on, want) {
+			t.Errorf("examples/dep-review-look-again.yaml: its events lack %q", want)
+		}
+	}
+	for _, not := range []string{"schedule:", "workflow_dispatch:", "pull_request"} {
+		if strings.Contains(on, "\n  "+not) {
+			t.Errorf("examples/dep-review-look-again.yaml starts on %s", strings.TrimSuffix(not, ":"))
+		}
+	}
+	// The workflows are named in full. A pattern would match this workflow
+	// and dep-review too, whose runs would then start runs of this one.
+	m := regexp.MustCompile(`(?m)^    workflows: \[(.*)\]$`).FindStringSubmatch(on)
+	if m == nil {
+		t.Fatal("examples/dep-review-look-again.yaml does not list its workflows on one line")
+	}
+	for _, name := range strings.Split(m[1], ",") {
+		name = strings.TrimSpace(name)
+		if name == "" || strings.ContainsAny(name, "*?+![]") || strings.HasPrefix(name, "dep-review") {
+			t.Errorf("examples/dep-review-look-again.yaml: workflow %q is a pattern or one of the gate's own", name)
+		}
+	}
+	// A concurrency group of its own, in which nothing is cancelled.
+	group := func(text string) string {
+		m := regexp.MustCompile(`(?m)^concurrency:\n  group: (.*)\n  cancel-in-progress: false\n`).FindStringSubmatch(text)
+		if m == nil {
+			return ""
+		}
+		return m[1]
+	}
+	if got := group(again); got != "dep-review-look-again" {
+		t.Errorf("examples/dep-review-look-again.yaml: concurrency group %q", got)
+	}
+	if got := group(main); got == "" || !strings.Contains(got, "'schedule'") {
+		t.Errorf("examples/dep-review.yaml: concurrency group %q", got)
+	}
+	// The call itself is dep-review.yaml's: the pin, the permissions, the
+	// secrets, and every value but the one that makes it look again.
+	pin := regexp.MustCompile(`(?m)^    uses: sadbox/dep-review/\.github/workflows/gate\.yml@[0-9a-f]{40} # v\S+$`)
+	if a, b := pin.FindString(main), pin.FindString(again); a == "" || a != b {
+		t.Errorf("the examples pin the gate differently: %q and %q", a, b)
+	}
+	block := func(text, from, to string) string {
+		i := strings.Index(text, from)
+		if i < 0 {
+			return ""
+		}
+		rest := text[i:]
+		j := strings.Index(rest, to)
+		if j < 0 {
+			return ""
+		}
+		var lines []string
+		for _, line := range strings.Split(rest[:j], "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(line), "#") {
+				lines = append(lines, line)
+			}
+		}
+		return strings.Join(lines, "\n")
+	}
+	for _, part := range [][2]string{{"\n    permissions:\n", "\n    secrets:\n"}, {"\n    secrets:\n", "\n    with:\n"}} {
+		if a, b := block(main, part[0], part[1]), block(again, part[0], part[1]); a == "" || a != b {
+			t.Errorf("the examples differ from %q on:\n%s\nand\n%s", strings.TrimSpace(part[0]), a, b)
+		}
+	}
+	with := func(text string) []string {
+		var set []string
+		for _, m := range regexp.MustCompile(`(?m)^      ((?:# )?[a-z_]+: .*)$`).FindAllStringSubmatch(text[strings.Index(text, "\n    with:\n"):], -1) {
+			if !strings.HasPrefix(m[1], "look_again: ") {
+				set = append(set, m[1])
+			}
+		}
+		return set
+	}
+	if a, b := with(main), with(again); len(a) == 0 || !slices.Equal(a, b) {
+		t.Errorf("the examples pass different values:\n%q\n%q", a, b)
 	}
 }

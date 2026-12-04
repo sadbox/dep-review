@@ -251,6 +251,81 @@ func TestScheduledReevaluation(t *testing.T) {
 	}
 }
 
+// TestLookAgainAtANewHead is a run that looks again (a scheduled run, a
+// manual dispatch, or a look-again run: spec section 11, amendment 88)
+// meeting a head the gate's comment does not know. Dependabot rebuilt the
+// pull request, and the event's run for the new head has not published
+// yet, which is the usual order where a look-again run starts as soon as
+// the new head's checks pass. The comment says wait, for the old head, so
+// the pull request is evaluated. What then merges is what merges at any
+// scheduled run: fresh facts for the new head and the answer the comment
+// remembers for the same read. A read the comment has no answer for
+// waits for the model, which this run does not ask and does not count as
+// asked; the event's run answers it.
+func TestLookAgainAtANewHead(t *testing.T) {
+	due := t0.Add(72 * time.Hour)
+	// first is the event's run for headA, which waits for the age.
+	first := func(t *testing.T, v *wire.Verdicts) (*fakeGitHub, wire.Facts) {
+		t.Helper()
+		f := newFake(t)
+		f.open = "[" + pullJSON(testPR, "open", headA, "main", "clean", false) + "]"
+		facts := goodFacts(t)
+		facts.Facts.Updates[0].FirstSeen = allow.At(t0.Add(-time.Hour), "index.golang.org")
+		if res, err := publish(t, f.config(t0, nil), files(t, facts, v)); err != nil || res.Action != ActionWait {
+			t.Fatalf("the event's run: %+v, %v", res, err)
+		}
+		// Dependabot rebuilds the pull request: the same update at headB.
+		f.pulls = []string{pullJSON(testPR, "open", headB, "main", "clean", false)}
+		f.open = "[" + f.pulls[0] + "]"
+		facts.PullRequest.Head, facts.GatheredAt = headB, due
+		return f, facts
+	}
+	// look is the run that looks again, when the age is reached: the
+	// agenda, then publish on fresh facts and no verdicts file.
+	look := func(t *testing.T, f *fakeGitHub, facts wire.Facts, answered []string) Result {
+		t.Helper()
+		agenda, err := Schedule(context.Background(), f.config(due, nil))
+		if err != nil || len(agenda.Evaluate) != 1 {
+			t.Fatalf("to evaluate: %+v, %v", agenda, err)
+		}
+		if w := agenda.Evaluate[0]; w.Number != testPR || w.Head != headB || w.Undecided || !slices.Equal(w.Answered, answered) {
+			t.Fatalf("to evaluate: %+v, want the new head as a wait with answers %v", w, answered)
+		}
+		cfg := f.config(due, nil)
+		cfg.Scheduled = true
+		res, err := publish(t, cfg, files(t, facts, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+
+	t.Run("the read has an answer", func(t *testing.T) {
+		f, facts := first(t, clean(t))
+		if res := look(t, f, facts, []string{keyA}); res.Action != ActionMerged || f.count("PUT", "/merge") != 1 {
+			t.Fatalf("%+v, want the new head merged on the remembered answer", res)
+		}
+		if s := f.statuses(headB); len(s) == 0 || s[len(s)-1] != "success: merged" {
+			t.Errorf("statuses on the new head: %q", s)
+		}
+	})
+
+	t.Run("the read has none", func(t *testing.T) {
+		f, facts := first(t, nil)
+		res := look(t, f, facts, nil)
+		if res.Action != ActionWait || res.Decision.Reasons[0] != allow.ReasonReadPending || f.count("PUT", "/merge") != 0 {
+			t.Fatalf("%+v, want a wait for the read and no merge call", res)
+		}
+		if m, ok := parseMarker(f.gateComment(testPR)); !ok || m.Head != headB || m.Asks != 0 || !m.AskedAt.IsZero() {
+			t.Errorf("the marker counts an ask nobody made, or is not for the new head: %+v", m)
+		}
+		// The event's run for the new head, which asked the model.
+		if res, err := publish(t, f.config(due, nil), files(t, facts, clean(t))); err != nil || res.Action != ActionMerged {
+			t.Errorf("the event's run for the new head: %+v, %v, want a merge", res, err)
+		}
+	})
+}
+
 // TestPushover checks the one request a notification is.
 func TestPushover(t *testing.T) {
 	var form url.Values

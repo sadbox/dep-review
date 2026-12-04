@@ -129,6 +129,12 @@ func TestOwnWorkflowPin(t *testing.T) {
 			file(ownCaller, calls(ownLint, ownV123, "v1.2.3"), calls(ownLint, ownV130, "v1.3.0")),
 			file(".github/workflows/test.yaml", calls(ownGo, ownV123, "v1.2.3"), calls(ownGo, ownV130, "v1.3.0")),
 		}, []pin{want}},
+		// A caller's two workflows that call the gate (dep-review.yaml and
+		// dep-review-look-again.yaml) move in one pull request.
+		{"one workflow file called from two files", []facts.File{
+			file(ownCaller, calls(ownGate+"/.github/workflows/gate.yml", ownV123, "v1.2.3"), calls(ownGate+"/.github/workflows/gate.yml", ownV130, "v1.3.0")),
+			file(".github/workflows/test.yaml", calls(ownGate+"/.github/workflows/gate.yml", ownV123, "v1.2.3"), calls(ownGate+"/.github/workflows/gate.yml", ownV130, "v1.3.0")),
+		}, []pin{{name: ownGate, from: "v1.2.3", to: "v1.3.0", oldCommit: ownV123, newCommit: ownV130, ownerID: second.OwnerID, repoID: second.RepositoryID, where: ownCaller + ":5", own: true, called: true}}},
 		{"callers that were on different versions", []facts.File{
 			file(ownCaller, calls(ownLint, ownV123, "v1.2.3"), calls(ownLint, ownV130, "v1.3.0")),
 			file(".github/workflows/test.yaml", calls(ownGo, ownV122, "v1.2.2"), calls(ownGo, ownV130, "v1.3.0")),
@@ -604,8 +610,9 @@ func TestOwnWorkflowPinIsTheExamples(t *testing.T) {
 	}
 	pinRe := regexp.MustCompile(`@[0-9a-f]{40} # v[0-9A-Z.]+\n`)
 	for path, name := range map[string]string{
-		"../../../examples/dep-review.yaml": "sadbox/dep-review",
-		"../../../.github/workflows/ci.yml": "sadbox/ci",
+		"../../../examples/dep-review.yaml":            "sadbox/dep-review",
+		"../../../examples/dep-review-look-again.yaml": "sadbox/dep-review",
+		"../../../.github/workflows/ci.yml":            "sadbox/ci",
 	} {
 		b, err := os.ReadFile(path)
 		if err != nil {

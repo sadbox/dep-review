@@ -55,7 +55,8 @@ the `go` line of `go.mod`.
 - This repository runs the gate on itself (`.github/workflows/dep-review.yaml`): its own Dependabot
   pull requests (Go modules and Actions) are decided by the release of `gate.yml` that workflow pins,
   not by the code on the branch. See [What it does not catch](README.md#what-it-does-not-catch).
-- `examples/` holds the two workflows a caller copies. The rest of a caller's setup is in
+- `examples/` holds the workflows a caller copies: two it needs, and `dep-review-look-again.yaml`,
+  which is optional. The rest of a caller's setup is in
   [Using it in a repository](README.md#using-it-in-a-repository).
 
 ## Conventions
@@ -139,6 +140,13 @@ the `go` line of `go.mod`.
 - **`reread`'s condition and the federation rule.** The model is asked on `workflow_run` and
   `schedule` only. `gate.yml` says the `if:` of `reread` and the rule's list of events have to stay
   the same; the rule is step 7 of the caller's setup in the README.
+- **A look-again run asks no model, whatever event starts it.** The `look_again` input (amendment
+  88) runs `build` and `refresh` and keeps `classify`, `review` and `reread` out, each in its own
+  condition (`TestLookAgain`). `build` never skips such a run for how the workflow run that started
+  it ended: the caller's concurrency group keeps one run waiting, and a run that did nothing could
+  take the place of the one that was needed. The caller's two workflows keep separate groups: a
+  look-again run in `dep-review.yaml`'s could displace a pull request's own run or the scheduled
+  one while it waits.
 - **The `go` line of `go.mod` is the gate's toolchain** in callers too: the build job compiles with
   it, and `fetch` and `refresh` install it to run the go command for the Go facts. They take npm
   from a pinned Node major, and the gatherer refuses an npm outside majors 9 to 11.
