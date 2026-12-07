@@ -293,7 +293,7 @@ jobs:
       # 11). Node brings its npm, so its major is pinned here and not left
       # to the runner image: 26 ships npm 11. No cache, as for Go.
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "26"
           package-manager-cache: false
@@ -471,7 +471,7 @@ jobs:
           cache: false
       # As in fetch: the Node major whose npm the gatherer was tested with.
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: "26"
           package-manager-cache: false
