@@ -157,7 +157,10 @@ func TestReread(t *testing.T) {
 	if err := reread(context.Background(), reviewer, fingerprint, filepath.Join(in, "refreshed"), out); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"example.com/asked", "example.com/foreign-list"}; !slices.Equal(reviewer.names, want) {
+	// #4's read has #1's content key (every read here does): the model is
+	// asked about it once in the job, and #4 gets #1's verdict (spec
+	// section 11, amendment 90).
+	if want := []string{"example.com/asked"}; !slices.Equal(reviewer.names, want) {
 		t.Errorf("asked about %v, want %v", reviewer.names, want)
 	}
 	entries, err := os.ReadDir(out)
@@ -171,12 +174,14 @@ func TestReread(t *testing.T) {
 	if !slices.Equal(wrote, []string{"1", "4"}) {
 		t.Errorf("verdicts written for %v, want #1 and #4: a file means the model was asked", wrote)
 	}
-	b, err := os.ReadFile(filepath.Join(out, "1", wire.VerdictsFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v, err := wire.DecodeVerdicts(b); err != nil || len(v.Verdicts) != 1 || v.Verdicts[0] != (wire.Verdict{Key: testKey, Fingerprint: fingerprint, Read: allow.ReadFull}) {
-		t.Errorf("#1's verdicts: %+v, %v", v, err)
+	for _, number := range []string{"1", "4"} {
+		b, err := os.ReadFile(filepath.Join(out, number, wire.VerdictsFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, err := wire.DecodeVerdicts(b); err != nil || len(v.Verdicts) != 1 || v.Verdicts[0] != (wire.Verdict{Key: testKey, Fingerprint: fingerprint, Read: allow.ReadFull}) {
+			t.Errorf("#%s's verdicts: %+v, %v", number, v, err)
+		}
 	}
 
 	// Out of time before a pull request: nobody is asked, and no file
