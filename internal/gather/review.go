@@ -32,16 +32,30 @@ type Review struct {
 	// comment, or the reads wait. An event's review leaves it nil and
 	// asks about every read (spec section 11, amendments 39 and 64).
 	Answered map[string]bool
+	// Asked, when not nil, is shared by the reviews one job runs, one pull
+	// request after another (the scheduled run's): a content key one of
+	// them put before the reviewer is not put before it again in that
+	// job. What the reviewer gave for it, an answer or the failure to get
+	// one, is recorded for every later read with the key, as it was
+	// recorded the first time. The key covers the chunks and the update,
+	// and every verdict of one job is under its reviewer's fingerprint, so
+	// a recorded verdict is the answer to the same question. A key on the
+	// skip list is still skipped. Not for concurrent use (spec section 11,
+	// amendment 90).
+	Asked Asked
 	// Logf, when set, receives one line for each read: reviewed, or why
 	// not. Error text is quoted.
 	Logf func(format string, args ...any)
 }
 
+// Asked is what one job has put before the reviewer, by content key.
+type Asked map[string]wire.Verdict
+
 // Run reads the facts directory the fetch job wrote, gets a verdict for
 // every prepared read, once for each content key, and writes the verdicts
 // file into out, which it creates. With a skip list (Answered) it asks
 // only about the reads that are not on it, and writes no file when it
-// asked about none.
+// has a verdict for none. A verdict taken from Asked counts as asked.
 //
 // The directory is believed only as far as internal/wire verified it;
 // anything else is an error, before the reviewer sees a byte and with no
@@ -89,6 +103,13 @@ func (r Review) Run(ctx context.Context, dir, out string) (wire.Verdicts, error)
 		if u.Prepared.Status != wire.Prepared || done[u.Prepared.Key] || r.Answered[u.Prepared.Key] {
 			continue
 		}
+		if earlier, ok := r.Asked[u.Prepared.Key]; ok {
+			r.logf("gather: update %d (%q): put before the reviewer earlier in this job: %q", i, u.Name, earlier.Read)
+			asked = true
+			done[earlier.Key] = true
+			verdicts.Verdicts = append(verdicts.Verdicts, earlier)
+			continue
+		}
 		if ctx.Err() != nil {
 			r.logf("gather: update %d (%q): not reviewed", i, u.Name)
 			continue
@@ -101,10 +122,14 @@ func (r Review) Run(ctx context.Context, dir, out string) (wire.Verdicts, error)
 			return wire.Verdicts{}, err
 		}
 		done[v.Key] = true
+		if r.Asked != nil {
+			r.Asked[v.Key] = v
+		}
 		verdicts.Verdicts = append(verdicts.Verdicts, v)
 	}
 	if r.Answered != nil && !asked {
-		// The scheduled run: nobody was asked, and a file would say that
+		// The scheduled run: nobody was asked, in this pull request's
+		// review or earlier in the job, and a file would say that
 		// somebody was.
 		return verdicts, ctx.Err()
 	}

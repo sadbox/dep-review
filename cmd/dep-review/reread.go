@@ -21,8 +21,11 @@ import (
 // wrote a directory for, it puts before the model the prepared reads that
 // are not on that pull request's skip list (wire.AnsweredFile) and writes
 // a verdicts file into --out/<number>; a pull request with nothing to ask
-// gets no file. Like review, the job holds the model's credential and
-// nothing of GitHub. All the pull requests share the one time budget.
+// gets no file. A content key is put before the model once in the job:
+// a later pull request with the same read gets the verdict it got
+// (gather.Asked, spec section 11, amendment 90). Like review, the job
+// holds the model's credential and nothing of GitHub. All the pull
+// requests share the one time budget.
 func runReread(args []string) error {
 	fl := newFlagSet("reread")
 	refreshed := fl.String("refreshed", "", "the refresh job's directory: a directory for each pull request, with its facts file, chunks and skip list (required)")
@@ -57,6 +60,7 @@ func reread(ctx context.Context, reviewer veto.Reviewer, fingerprint, refreshed,
 	if err != nil {
 		return err
 	}
+	asked := gather.Asked{}
 	for _, e := range entries {
 		if e.Name() == sumsFile && e.Type().IsRegular() {
 			continue
@@ -66,12 +70,10 @@ func reread(ctx context.Context, reviewer veto.Reviewer, fingerprint, refreshed,
 			log.Printf("reread: %s: %v", e.Name(), err)
 			continue
 		}
-		if ctx.Err() != nil {
-			// Out of time before this one: nobody was asked, so no file
-			// says somebody was.
-			log.Printf("reread: #%d: out of time, not asked about; its reads wait", number)
-			continue
-		}
+		// Out of time before this one, it is still reviewed: nothing more
+		// is put before the model, but a read the job asked about earlier
+		// gets that verdict (gather.Asked). With none, no file says that
+		// somebody was asked.
 		dir := filepath.Join(refreshed, e.Name())
 		answered, err := readAnswered(filepath.Join(dir, wire.AnsweredFile), fingerprint)
 		if err != nil {
@@ -82,11 +84,12 @@ func reread(ctx context.Context, reviewer veto.Reviewer, fingerprint, refreshed,
 			Reviewer:    reviewer,
 			Fingerprint: fingerprint,
 			Answered:    answered,
+			Asked:       asked,
 			Logf:        log.Printf,
 		}.Run(ctx, dir, filepath.Join(out, e.Name()))
-		// Out of time with the verdicts file written: it is good, and the
-		// reads without a verdict wait (as in review).
-		partial := errors.Is(err, context.DeadlineExceeded) && verdicts.Version != 0
+		// Out of time with the verdicts gathered so far: they are good,
+		// and the reads without a verdict wait (as in review).
+		partial := (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) && verdicts.Version != 0
 		if err != nil && !partial {
 			log.Printf("reread: #%d: %v; its reads wait", number, err)
 			continue
