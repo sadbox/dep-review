@@ -518,7 +518,9 @@ was read before. An event's run (a push, a rebase, a re-run) does the
 same without waiting for an ask to be due: it asks only about the reads
 that no gate comment on the repository's open Dependabot pull requests
 answers, this pull request's or another's with the same content, so a
-re-run does not buy a fresh answer for a read already answered. A
+re-run does not buy a fresh answer for a read already answered. When
+fetch cannot read the comments it asks about every read; publish still
+reads them itself, and a remembered veto still stands. A
 verdict remembered under an older prompt or model is no answer: the
 model is asked again.
 

@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +114,32 @@ func writeFile(t *testing.T, path, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// fetch's lookup for the skip list: none without a prepared read, and a
+// lookup that fails is an empty list, not a failed job.
+func TestSkipHint(t *testing.T) {
+	calls := 0
+	lookup := func(err error) func(context.Context) ([]string, error) {
+		return func(context.Context) ([]string, error) {
+			calls++
+			if err != nil {
+				return []string{testKey}, err
+			}
+			return []string{testKey}, nil
+		}
+	}
+	nothing := goodFacts()
+	nothing.Facts.Updates[0].Prepared = wire.Read{Status: wire.Nothing}
+	if got := skipHint(context.Background(), nothing, lookup(nil)); got != nil || calls != 0 {
+		t.Errorf("no prepared read: %v after %d lookups, want nothing and none", got, calls)
+	}
+	if got := skipHint(context.Background(), goodFacts(), lookup(errors.New("503"))); got != nil || calls != 1 {
+		t.Errorf("a failed lookup: %v after %d lookups, want an empty list after one", got, calls)
+	}
+	if got := skipHint(context.Background(), goodFacts(), lookup(nil)); !slices.Equal(got, []string{testKey}) {
+		t.Errorf("a lookup: %v, want its keys", got)
 	}
 }
 
