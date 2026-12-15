@@ -72,22 +72,28 @@ func runFetch(args []string) error {
 		return err
 	}
 	log.Printf("fetch: %s #%d: %s, %d updates", cfg.Repo, class.PR, facts.Facts.Ecosystem, len(facts.Facts.Updates))
-	// The skip list is a hint. Without a prepared read there is nothing
-	// to look up, and a lookup that fails leaves the list empty: the
-	// model is asked about every read, as before amendment 91, and the
-	// facts are not lost for it.
-	var remembered []string
-	if hasPrepared(facts) {
-		if remembered, err = land.RememberedKeys(ctx, cfg); err != nil {
-			log.Printf("fetch: the gate's comments could not be read for the skip list; every read is asked about: %v", err)
-			remembered = nil
-		}
-	}
+	remembered := skipHint(ctx, facts, func(ctx context.Context) ([]string, error) { return land.RememberedKeys(ctx, cfg) })
 	ask, err := writeSkipList(*out, land.Reevaluation{Number: class.PR, Answered: remembered, Ask: true}, facts, veto.FromConfig(g.conf).Fingerprint())
 	if err != nil {
 		return err
 	}
 	return stepOutput("review", strconv.FormatBool(ask))
+}
+
+// skipHint is the content keys for fetch's skip list, from lookup. The
+// list is a hint. Without a prepared read there is nothing to look up,
+// and a lookup that fails leaves the list empty: the model is asked about
+// every read, as before amendment 91, and the facts are not lost for it.
+func skipHint(ctx context.Context, facts wire.Facts, lookup func(context.Context) ([]string, error)) []string {
+	if !hasPrepared(facts) {
+		return nil
+	}
+	keys, err := lookup(ctx)
+	if err != nil {
+		log.Printf("fetch: the gate's comments could not be read for the skip list; every read is asked about: %v", err)
+		return nil
+	}
+	return keys
 }
 
 // hasPrepared reports whether fetch prepared any read.

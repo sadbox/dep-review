@@ -874,6 +874,10 @@ func updateRows(v view, i int) []row {
 		case p.Status == wire.Prepared && v.ev.recalled[p.Key]:
 			prepared = fmt.Sprintf("chunks prepared: %d; changed files not shown: %d", len(p.Chunks), len(p.Unread))
 			source, vetoer, asked = recalledSource, recalledSource, true
+		case p.Status == wire.Prepared && v.ev.stood[p.Key]:
+			// The read the veto was given on, not this run's.
+			prepared = fmt.Sprintf("chunks prepared: %d; changed files not shown: %d", len(p.Chunks), len(p.Unread))
+			source, asked = recalledSource, true
 		case p.Status == wire.Prepared:
 			prepared = fmt.Sprintf("chunks prepared: %d; changed files not shown: %d", len(p.Chunks), len(p.Unread))
 			source, asked = "the verdicts file", true

@@ -62,6 +62,17 @@ func TestSiblingMemory(t *testing.T) {
 		}
 		remembersVeto(t, f, "after the run", keyA)
 	})
+	t.Run("a veto, and this run has no verdicts file", func(t *testing.T) {
+		f := newFake(t)
+		withSibling(t, f, testBot, reviewer, cached{Key: keyA, Read: allow.ReadFull, Veto: veto})
+		res, err := publish(t, f.config(t0, nil), files(t, goodFacts(t), nil))
+		if err != nil || res.Action != ActionPerson || f.count("PUT", "/merge") != 0 {
+			t.Fatalf("%+v, %v: want a person for the remembered veto", res, err)
+		}
+		if body := f.gateComment(testPR); strings.Contains(body, "the verdicts file") {
+			t.Errorf("the comment names a verdicts file this run never had:\n%s", body)
+		}
+	})
 	for _, tc := range []struct {
 		name, author, fingerprint string
 	}{

@@ -26,7 +26,7 @@ permissions: {}
 # whose trigger ran joins it. Any other run (anybody else's PR, a fork's,
 # which can change the trigger and so need not be skipped) gets a group of
 # its own branch, keyed on the head repository too, and never takes a
-# place in that queue; the gate decides nothing for it.
+# place in that queue.
 concurrency:
   group: ${{ (github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.head_repository.full_name == github.repository && startsWith(github.event.workflow_run.head_branch, 'dependabot/'))) && 'dep-review' || format('dep-review-{0}-{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch) }}
   cancel-in-progress: false
