@@ -514,10 +514,13 @@ A verdict is remembered in the gate's comment by a hash of what was read
 and of the question (prompt, answer schema, model, effort). The
 scheduled run asks the model only about a read the comment has no
 answer for, and only when an ask is due; for the rest it decides on what
-was read before. An event's run (a push, a rebase, a re-run) always asks
-the model about every read, whatever the comment remembers. A verdict
-remembered under an older prompt or model is no answer: the scheduled
-run asks again.
+was read before. An event's run (a push, a rebase, a re-run) does the
+same without waiting for an ask to be due: it asks only about the reads
+that no gate comment on the repository's open Dependabot pull requests
+answers, this pull request's or another's with the same content, so a
+re-run does not buy a fresh answer for a read already answered. A
+verdict remembered under an older prompt or model is no answer: the
+model is asked again.
 
 A veto is remembered for good. Once the model has objected to an
 update's code, that veto stands for the same code under the same

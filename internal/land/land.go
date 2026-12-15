@@ -153,12 +153,14 @@ type Evaluation struct {
 	fingerprint string     // the reviewer's
 	cache       []cached   // the verdicts worth remembering
 	forgot      bool       // a veto was given up, by this run or before (marker.Forgot)
-	// stood has the content keys whose veto is one the gate's comment
-	// remembered and this run's verdicts file does not repeat.
-	stood     map[string]bool
-	firstSeen []seen    // the first evaluations worth remembering
-	branch    string    // the default branch
-	now       time.Time // the instant decided at
+	// stood has the content keys whose veto is one a gate's comment
+	// remembered and this run's verdicts file does not repeat, and
+	// recalled those whose clean verdict is one a comment remembered for
+	// a read this run has no answer for.
+	stood, recalled map[string]bool
+	firstSeen       []seen    // the first evaluations worth remembering
+	branch          string    // the default branch
+	now             time.Time // the instant decided at
 }
 
 // Decide loads and checks the facts file and the verdicts file, which the
@@ -231,7 +233,7 @@ func Decide(ctx context.Context, cfg Config, factsPath, verdictsPath string) (Ev
 	if err != nil {
 		return Evaluation{}, err
 	}
-	verdicts, ev.stood = answers(verdicts, append([]marker{old}, others...), ev.fingerprint)
+	verdicts, ev.stood, ev.recalled = answers(verdicts, append([]marker{old}, others...), ev.fingerprint)
 	ev.Facts = wire.Join(facts, verdicts, ev.fingerprint)
 	// Whatever the facts file says about required checks, this job asks
 	// GitHub itself, now.
@@ -308,8 +310,9 @@ func memory(ctx context.Context, cfg Config, number int) (marker, error) {
 //
 // The result has one entry for each key, all under fingerprint; a verdict
 // of the file under another fingerprint is left out, as wire.Join would
-// not look at it. stood has the keys whose veto is the remembered one.
-func answers(file wire.Verdicts, remembered []marker, fingerprint string) (merged wire.Verdicts, stood map[string]bool) {
+// not look at it. stood has the keys whose veto is the remembered one,
+// and recalled those whose clean verdict is.
+func answers(file wire.Verdicts, remembered []marker, fingerprint string) (merged wire.Verdicts, stood, recalled map[string]bool) {
 	merged = wire.Verdicts{Version: wire.Version, Verdicts: []wire.Verdict{}}
 	at := map[string]int{} // a key's place in merged
 	for _, v := range file.Verdicts {
@@ -319,8 +322,8 @@ func answers(file wire.Verdicts, remembered []marker, fingerprint string) (merge
 		at[v.Key] = len(merged.Verdicts)
 		merged.Verdicts = append(merged.Verdicts, v)
 	}
-	stood = map[string]bool{}
-	for _, e := range recalled(remembered, fingerprint) {
+	stood, recalled = map[string]bool{}, map[string]bool{}
+	for _, e := range recall(remembered, fingerprint) {
 		remembered := wire.Verdict{Key: e.Key, Fingerprint: fingerprint, Read: e.Read, Veto: e.Veto}
 		i, has := at[e.Key]
 		switch {
@@ -337,15 +340,17 @@ func answers(file wire.Verdicts, remembered []marker, fingerprint string) (merge
 		}
 		if e.Veto != nil {
 			stood[e.Key] = true
+		} else {
+			recalled[e.Key] = true
 		}
 	}
-	return merged, stood
+	return merged, stood, recalled
 }
 
-// recalled is one entry for each content key the markers remember under
+// recall is one entry for each content key the markers remember under
 // fingerprint, in the order first met: a veto when any of them remembers
 // one for the key, the first clean entry otherwise.
-func recalled(markers []marker, fingerprint string) []cached {
+func recall(markers []marker, fingerprint string) []cached {
 	var out []cached
 	at := map[string]int{}
 	for _, m := range markers {

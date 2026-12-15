@@ -103,7 +103,10 @@ func TestAnswers(t *testing.T) {
 			}
 			// A verdict under another fingerprint is nobody's answer here.
 			file.Verdicts = append(file.Verdicts, wire.Verdict{Key: keyB, Fingerprint: other, Read: allow.ReadFull})
-			got, stood := answers(file, []marker{tc.own, tc.sibling}, reviewer)
+			got, stood, recalledKeys := answers(file, []marker{tc.own, tc.sibling}, reviewer)
+			if recalledKeys[keyA] != (tc.want == recalled) {
+				t.Errorf("recalled %v, want the key in it: %t", recalledKeys, tc.want == recalled)
+			}
 			var wanted []wire.Verdict
 			if tc.want != nil {
 				wanted = append(wanted, *tc.want)

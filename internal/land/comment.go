@@ -871,6 +871,9 @@ func updateRows(v view, i int) []row {
 			vetoer = stoodSource
 		}
 		switch {
+		case p.Status == wire.Prepared && v.ev.recalled[p.Key]:
+			prepared = fmt.Sprintf("chunks prepared: %d; changed files not shown: %d", len(p.Chunks), len(p.Unread))
+			source, vetoer, asked = recalledSource, recalledSource, true
 		case p.Status == wire.Prepared:
 			prepared = fmt.Sprintf("chunks prepared: %d; changed files not shown: %d", len(p.Chunks), len(p.Unread))
 			source, asked = "the verdicts file", true
@@ -886,7 +889,7 @@ func updateRows(v view, i int) []row {
 	// artifacts that hold the same files), would say more than is known.
 	switch {
 	case u.Veto == nil && asked && (u.Read == allow.ReadFull || u.Read == allow.ReadPartial):
-		rows = append(rows, row{"Veto", code("none"), "", code("the model")})
+		rows = append(rows, row{"Veto", code("none"), "", code(vetoer)})
 	case u.Veto != nil:
 		cells := []string{code(u.Veto.Category)}
 		for _, q := range u.Veto.Quotes[:min(len(u.Veto.Quotes), maxQuotesShown)] {
@@ -904,9 +907,14 @@ func updateRows(v view, i int) []row {
 }
 
 // stoodSource is the source of a veto this run's verdicts do not carry:
-// the gate's comment remembered it for the same content (answers). The
+// a gate's comment remembered it for the same content (answers). The
 // quotes are then the few the comment keeps.
-const stoodSource = "the model, in an earlier run: the gate's comment remembers the veto for this same content, and no later answer takes it back"
+const stoodSource = "the model, in an earlier run: a gate comment on this or another open Dependabot pull request remembers the veto for this same content, and no later answer takes it back"
+
+// recalledSource is the source of a clean verdict this run has no answer
+// of its own for: a gate's comment remembered it for the same content
+// (answers, spec section 11, amendment 91).
+const recalledSource = "the model, in an earlier run: a gate comment on this or another open Dependabot pull request remembers the answer for this same content"
 
 // updateName is an update as a heading or a sentence names it.
 func updateName(u allow.UpdateFacts) string {
