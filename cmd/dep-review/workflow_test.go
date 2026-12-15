@@ -1008,7 +1008,8 @@ func lookAgainCallers(t *testing.T, where, main, again string) {
 	// One queue for the repository's Dependabot runs and the schedule,
 	// and anybody else's pull request out of it (spec section 11,
 	// amendment 91).
-	if got := group(main); !strings.Contains(got, "github.event.workflow_run.conclusion == 'skipped' && format(") || !strings.HasSuffix(got, "|| 'dep-review' }}") {
+	shared := "(github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.head_repository.full_name == github.repository && startsWith(github.event.workflow_run.head_branch, 'dependabot/'))) && 'dep-review' || format("
+	if got := group(main); !strings.HasPrefix(got, "${{ "+shared) {
 		t.Errorf("%sdep-review.yaml: concurrency group %q", where, got)
 	}
 	if !strings.Contains(main, "\n  cancel-in-progress: false\n  queue: max\n") {

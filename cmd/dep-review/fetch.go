@@ -12,6 +12,7 @@ import (
 	"github.com/sadbox/dep-review/internal/gh"
 	"github.com/sadbox/dep-review/internal/land"
 	"github.com/sadbox/dep-review/internal/veto"
+	"github.com/sadbox/dep-review/internal/wire"
 )
 
 // fetchTimeout leaves the job (20 minutes) time to upload what it wrote.
@@ -71,13 +72,30 @@ func runFetch(args []string) error {
 		return err
 	}
 	log.Printf("fetch: %s #%d: %s, %d updates", cfg.Repo, class.PR, facts.Facts.Ecosystem, len(facts.Facts.Updates))
-	remembered, err := land.RememberedKeys(ctx, cfg)
-	if err != nil {
-		return err
+	// The skip list is a hint. Without a prepared read there is nothing
+	// to look up, and a lookup that fails leaves the list empty: the
+	// model is asked about every read, as before amendment 91, and the
+	// facts are not lost for it.
+	var remembered []string
+	if hasPrepared(facts) {
+		if remembered, err = land.RememberedKeys(ctx, cfg); err != nil {
+			log.Printf("fetch: the gate's comments could not be read for the skip list; every read is asked about: %v", err)
+			remembered = nil
+		}
 	}
 	ask, err := writeSkipList(*out, land.Reevaluation{Number: class.PR, Answered: remembered, Ask: true}, facts, veto.FromConfig(g.conf).Fingerprint())
 	if err != nil {
 		return err
 	}
 	return stepOutput("review", strconv.FormatBool(ask))
+}
+
+// hasPrepared reports whether fetch prepared any read.
+func hasPrepared(f wire.Facts) bool {
+	for _, u := range f.Facts.Updates {
+		if u.Prepared.Status == wire.Prepared {
+			return true
+		}
+	}
+	return false
 }

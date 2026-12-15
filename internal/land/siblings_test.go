@@ -42,9 +42,15 @@ func TestSiblingMemory(t *testing.T) {
 		if err != nil || res.Action != ActionMerged || f.count("PUT", "/merge") != 1 {
 			t.Fatalf("%+v, %v: want a merge on the other pull request's verdict", res, err)
 		}
-		m, ok := parseMarker(f.gateComment(testPR))
+		body := f.gateComment(testPR)
+		m, ok := parseMarker(body)
 		if !ok || !slices.ContainsFunc(m.Cache, func(c cached) bool { return c.Key == keyA && c.Veto == nil }) {
 			t.Errorf("this pull request's comment does not remember the read: %+v", m.Cache)
+		}
+		// The read's source is the remembered answer, not a verdicts file
+		// this run never had.
+		if !strings.Contains(body, recalledSource) || strings.Contains(body, "the verdicts file") {
+			t.Errorf("the comment does not name the remembered answer as the read's source:\n%s", body)
 		}
 	})
 	t.Run("a veto, and this run says no veto", func(t *testing.T) {
