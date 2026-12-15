@@ -128,14 +128,3 @@ func (g *gathering) fetch(ctx context.Context, class model.Classification, repoD
 		Logf:       log.Printf,
 	}.Run(ctx, out)
 }
-
-// prepared reports whether fetch prepared any read, which is when there
-// is something for the review job to do.
-func prepared(f wire.Facts) bool {
-	for _, u := range f.Facts.Updates {
-		if u.Prepared.Status == wire.Prepared {
-			return true
-		}
-	}
-	return false
-}

@@ -5,11 +5,14 @@ import (
 	"errors"
 	"flag"
 	"log"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/sadbox/dep-review/internal/config"
 	"github.com/sadbox/dep-review/internal/gather"
 	"github.com/sadbox/dep-review/internal/veto"
+	"github.com/sadbox/dep-review/internal/wire"
 )
 
 // reviewTimeout bounds every model call of one pull request together and
@@ -19,10 +22,12 @@ const reviewTimeout = 100 * time.Minute
 
 // runReview: dep-review review --facts <dir> --out <dir> --federation-rule-id <id> --organization-id <id>
 //
-// Puts every read the fetch job prepared before the model and writes the
-// verdicts file into --out; no verdict of an earlier run stands in for
-// the model's answer. The job holds one credential, the model's, and
-// nothing of GitHub: it reads a directory and writes a file.
+// Puts before the model every read the fetch job prepared that is not on
+// its skip list (wire.AnsweredFile) and writes the verdicts file into
+// --out; with nothing to ask it writes none. A skipped read's answer is
+// what a gate's comment remembers, which publish reads itself (spec
+// section 11, amendment 91). The job holds one credential, the model's,
+// and nothing of GitHub: it reads a directory and writes a file.
 func runReview(args []string) error {
 	fl := newFlagSet("review")
 	facts := fl.String("facts", "", "the fetch job's directory: the facts file and the chunks (required)")
@@ -39,11 +44,22 @@ func runReview(args []string) error {
 		return err
 	}
 
+	// A list that is missing or does not decode: nothing is asked about,
+	// and the reads wait, as in reread.
+	answered, err := readAnswered(filepath.Join(*facts, wire.AnsweredFile), fingerprint)
+	if err != nil {
+		return err
+	}
+	// Made also when nothing is written, for the step that sums it.
+	if err := os.MkdirAll(*out, 0o755); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), reviewTimeout)
 	defer cancel()
 	verdicts, err := gather.Review{
 		Reviewer:    client,
 		Fingerprint: fingerprint,
+		Answered:    answered,
 		Logf:        log.Printf,
 	}.Run(ctx, *facts, *out)
 	if errors.Is(err, context.DeadlineExceeded) && verdicts.Version != 0 {

@@ -66,13 +66,14 @@ type Config struct {
 	// and in a notification about the run itself.
 	RunURL string
 	// Scheduled says this is a scheduled run and not an event's. On a
-	// scheduled run the clean verdicts the gate's own comment remembers
-	// count for the reads this run has no answer for (answers), and the
-	// comment counts the runs that asked the model (marker.Asks). An
-	// event's run asks about every read itself and counts nothing.
+	// scheduled run the comment counts the runs that asked the model
+	// (marker.Asks); an event's run counts nothing. On both, the verdicts
+	// the gate's comments remember count for the reads this run has no
+	// answer for (answers, spec section 11, amendment 91).
 	Scheduled bool
 	// ModelAsked says the model was asked about this pull request in this
-	// run: on an event's run always (the review job ran, or should have),
+	// run: on an event's run always (the review job ran, should have, or
+	// had nothing to ask that a gate's comment does not answer),
 	// on a scheduled one when the second review job wrote a verdicts file
 	// for it.
 	ModelAsked bool
@@ -226,7 +227,11 @@ func Decide(ctx context.Context, cfg Config, factsPath, verdictsPath string) (Ev
 	if err != nil {
 		return Evaluation{}, err
 	}
-	verdicts, ev.stood = answers(verdicts, old, ev.fingerprint, cfg.Scheduled)
+	others, err := siblings(ctx, cfg, ev.PullRequest.Number, preparedKeys(facts))
+	if err != nil {
+		return Evaluation{}, err
+	}
+	verdicts, ev.stood = answers(verdicts, append([]marker{old}, others...), ev.fingerprint)
 	ev.Facts = wire.Join(facts, verdicts, ev.fingerprint)
 	// Whatever the facts file says about required checks, this job asks
 	// GitHub itself, now.
@@ -274,33 +279,37 @@ func memory(ctx context.Context, cfg Config, number int) (marker, error) {
 
 // answers settles which verdict counts for each content key under the
 // reviewer's fingerprint: the one in this run's verdicts file, or the one
-// the gate's comment remembers (spec section 11, amendments 63 and 64).
+// a gate's comment remembers. remembered is the markers of the gate's
+// comments to believe: this pull request's own first, then those of the
+// other open Dependabot pull requests of the repository (siblings), each
+// looked at only under the fingerprint it names (spec section 11,
+// amendments 63, 64 and 91).
 //
-//	the comment remembers   this run's file says        counts
+//	a comment remembers     this run's file says        counts
 //	a veto                  a veto                      this run's veto
 //	a veto                  anything else, nothing      the remembered veto
 //	no veto                 a veto, refused, no veto    this run's
-//	no veto                 no answer, nothing          the remembered one on a
-//	                                                    scheduled run; else this run's
+//	no veto                 no answer, nothing          the remembered one
 //	nothing                 anything, nothing           this run's, as it is
 //
-// So a veto stands. The model is not asked the same way twice (nothing
-// fixes its sampling), and an objection that one later answer could take
-// back would hold only until the next rebase. What gets past a veto is a
-// person merging or closing the pull request, content with another key,
-// or a reviewer with another fingerprint: the comment's entries are all
-// under the one fingerprint it names, and under any other none of them is
-// looked at.
+// So a veto stands, whichever pull request's comment holds it, and over a
+// clean verdict another comment holds for the same key. The model is not
+// asked the same way twice (nothing fixes its sampling), and an objection
+// that one later answer could take back would hold only until the next
+// rebase, or until another pull request with the same content got a
+// clean one. What gets past a veto is a person merging or closing the
+// pull request whose comment holds it, content with another key, or a
+// reviewer with another fingerprint.
 //
-// A clean verdict is remembered for the scheduled run, which asks the
-// model only about what has no answer yet. An event's run asks about
-// every read, and an answer it did not get is not made up from an earlier
-// one (amendment 39).
+// A clean verdict is remembered for every run, an event's too: the key
+// covers the chunks and the update and nothing of the pull request, so a
+// remembered answer is the answer to the same question (amendment 91,
+// which takes back amendment 39's "an event's run always asks").
 //
 // The result has one entry for each key, all under fingerprint; a verdict
 // of the file under another fingerprint is left out, as wire.Join would
 // not look at it. stood has the keys whose veto is the remembered one.
-func answers(file wire.Verdicts, old marker, fingerprint string, scheduled bool) (merged wire.Verdicts, stood map[string]bool) {
+func answers(file wire.Verdicts, remembered []marker, fingerprint string) (merged wire.Verdicts, stood map[string]bool) {
 	merged = wire.Verdicts{Version: wire.Version, Verdicts: []wire.Verdict{}}
 	at := map[string]int{} // a key's place in merged
 	for _, v := range file.Verdicts {
@@ -311,15 +320,10 @@ func answers(file wire.Verdicts, old marker, fingerprint string, scheduled bool)
 		merged.Verdicts = append(merged.Verdicts, v)
 	}
 	stood = map[string]bool{}
-	if old.Fingerprint != fingerprint {
-		return merged, stood
-	}
-	for _, e := range old.Cache {
+	for _, e := range recalled(remembered, fingerprint) {
 		remembered := wire.Verdict{Key: e.Key, Fingerprint: fingerprint, Read: e.Read, Veto: e.Veto}
 		i, has := at[e.Key]
 		switch {
-		case e.Veto == nil && !scheduled:
-			continue
 		case e.Veto == nil && has && merged.Verdicts[i].Read != allow.ReadNone:
 			continue // this run has an answer of its own
 		case e.Veto != nil && has && merged.Verdicts[i].Veto != nil:
@@ -336,6 +340,41 @@ func answers(file wire.Verdicts, old marker, fingerprint string, scheduled bool)
 		}
 	}
 	return merged, stood
+}
+
+// recalled is one entry for each content key the markers remember under
+// fingerprint, in the order first met: a veto when any of them remembers
+// one for the key, the first clean entry otherwise.
+func recalled(markers []marker, fingerprint string) []cached {
+	var out []cached
+	at := map[string]int{}
+	for _, m := range markers {
+		if m.Fingerprint != fingerprint {
+			continue
+		}
+		for _, e := range m.Cache {
+			i, seen := at[e.Key]
+			switch {
+			case !seen:
+				at[e.Key] = len(out)
+				out = append(out, e)
+			case out[i].Veto == nil && e.Veto != nil:
+				out[i] = e
+			}
+		}
+	}
+	return out
+}
+
+// preparedKeys is the content keys of the prepared reads of a facts file.
+func preparedKeys(f wire.Facts) map[string]bool {
+	keys := map[string]bool{}
+	for _, u := range f.Facts.Updates {
+		if u.Prepared.Status == wire.Prepared {
+			keys[u.Prepared.Key] = true
+		}
+	}
+	return keys
 }
 
 // reviewer is the reviewer's fingerprint under the gate's built-in

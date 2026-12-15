@@ -16,21 +16,22 @@ import (
 // Review is the review job for one pull request. It needs nothing of
 // GitHub: it reads a directory and writes a file.
 type Review struct {
-	// Reviewer asks the model, for every prepared read: a verdict from an
-	// earlier run is not taken in its place (spec section 11, amendment
-	// 39).
+	// Reviewer asks the model, for every prepared read not on the skip
+	// list: this job takes no verdict of an earlier run, and only publish
+	// reads what the gate's comments remember (spec section 11,
+	// amendments 39 and 91).
 	Reviewer veto.Reviewer
 	// Fingerprint is the reviewer's (veto.Config.Fingerprint). Every
 	// verdict Run writes carries it.
 	Fingerprint string
-	// Answered, when not nil, makes this the scheduled run's review: a
-	// prepared read whose content key is in it is not put before the
-	// reviewer and gets no entry, and when the reviewer was not called at
-	// all no verdicts file is written, so that a file means the model was
-	// asked. It is a list of what to skip and never a source of verdicts:
-	// publish finds the answers to the skipped reads in the gate's own
-	// comment, or the reads wait. An event's review leaves it nil and
-	// asks about every read (spec section 11, amendments 39 and 64).
+	// Answered, when not nil, is the skip list: a prepared read whose
+	// content key is in it is not put before the reviewer and gets no
+	// entry, and when the reviewer was not called at all no verdicts file
+	// is written, so that a file means the model was asked. It is a list
+	// of what to skip and never a source of verdicts: publish finds the
+	// answers to the skipped reads in the gate's comments, or the reads
+	// wait. Both review jobs pass one, refresh's or fetch's (spec section
+	// 11, amendments 64 and 91); nil asks about every read.
 	Answered map[string]bool
 	// Asked, when not nil, is shared by the reviews one job runs, one pull
 	// request after another (the scheduled run's): a content key one of

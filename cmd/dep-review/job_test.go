@@ -13,6 +13,7 @@ import (
 	"github.com/sadbox/dep-review/internal/allow"
 	"github.com/sadbox/dep-review/internal/gather"
 	"github.com/sadbox/dep-review/internal/gh"
+	"github.com/sadbox/dep-review/internal/land"
 	"github.com/sadbox/dep-review/internal/model"
 	"github.com/sadbox/dep-review/internal/wire"
 )
@@ -114,24 +115,52 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
-func TestPrepared(t *testing.T) {
-	f := goodFacts()
-	if !prepared(f) {
-		t.Error("a prepared read is nothing to review")
-	}
-	f.Facts.Updates[0].Prepared = wire.Read{Status: wire.Nothing}
-	if prepared(f) {
-		t.Error("an update with nothing to read is something to review")
-	}
-	f.Facts.Updates = nil
-	if prepared(f) {
-		t.Error("no updates are something to review")
+// The event's skip list, as fetch writes it: every prepared read whose
+// key a gate's comment remembers is skipped, and the review job has
+// something to do only when a prepared read is left (spec section 11,
+// amendment 91). An entry says nothing was read.
+func TestFetchSkipList(t *testing.T) {
+	_, fingerprint := reviewerSettings(t)
+	for _, tc := range []struct {
+		name       string
+		remembered []string
+		change     func(*wire.Facts)
+		ask        bool
+		skipped    int
+	}{
+		{name: "nothing remembered", ask: true},
+		{name: "the read remembered", remembered: []string{testKey}, skipped: 1},
+		{name: "another read remembered", remembered: []string{strings.Repeat("5", 64)}, ask: true},
+		{name: "nothing to read", change: func(f *wire.Facts) { f.Facts.Updates[0].Prepared = wire.Read{Status: wire.Nothing} }},
+		{name: "no updates", change: func(f *wire.Facts) { f.Facts.Updates = nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := goodFacts()
+			if tc.change != nil {
+				tc.change(&f)
+			}
+			dir := t.TempDir()
+			ask, err := writeSkipList(dir, land.Reevaluation{Number: 7, Answered: tc.remembered, Ask: true}, f, fingerprint)
+			if err != nil || ask != tc.ask {
+				t.Fatalf("ask %t, %v, want %t", ask, err, tc.ask)
+			}
+			b, err := os.ReadFile(filepath.Join(dir, wire.AnsweredFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			skip, err := wire.DecodeVerdicts(b)
+			if err != nil || len(skip.Verdicts) != tc.skipped {
+				t.Fatalf("skip list %+v, %v, want %d entries", skip, err, tc.skipped)
+			}
+			for _, v := range skip.Verdicts {
+				if v.Read != allow.ReadNone || v.Veto != nil || v.Fingerprint != fingerprint {
+					t.Errorf("an entry says more than to skip: %+v", v)
+				}
+			}
+		})
 	}
 }
 
-// The facts are believed only about the pull request and head classify
-// proved, and never to say more for its identity than classify did: the
-// job that wrote them reads what a pull request wrote, classify does not.
 func TestCheckFacts(t *testing.T) {
 	class := model.Classification{Repo: "o/r", PR: 7, HeadSHA: testHead, Kind: model.KindDependabot}
 	for _, tt := range []struct {

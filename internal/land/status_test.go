@@ -142,10 +142,13 @@ func TestStatusesThatSayNothingNew(t *testing.T) {
 		t.Errorf("three runs that wait alike: statuses %q, want one", s)
 	}
 	// A change is set, and so is the first status of a new head. An
-	// event's run with no verdicts leaves the read pending.
+	// event's run with no verdict for a read that no comment remembers
+	// leaves the read pending.
 	cfg.Scheduled = false
 	cfg.Now = func() time.Time { return t0.Add(2 * time.Hour) }
-	if res, err := publish(t, cfg, files(t, youngFacts(t, t0.Add(2*time.Hour)), nil)); err != nil || res.Action != ActionWait {
+	unread := youngFacts(t, t0.Add(2*time.Hour))
+	unread.Facts.Updates[0].Prepared.Key = strings.Repeat("e", 64)
+	if res, err := publish(t, cfg, files(t, unread, nil)); err != nil || res.Action != ActionWait {
 		t.Fatalf("a read that is now pending: %+v, %v", res, err)
 	}
 	if s := f.statuses(headA); len(s) != 2 || !strings.HasPrefix(s[1], "pending: waiting (read_pending)") {

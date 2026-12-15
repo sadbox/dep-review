@@ -32,9 +32,11 @@ func remembersVeto(t *testing.T, f *fakeGitHub, what, key string) {
 }
 
 // TestAnswers is the table of answers: which verdict counts for a content
-// key, by what the gate's comment remembers and what this run's verdicts
-// file says (spec section 11, amendment 63). Any veto wins, in both
-// directions.
+// key, by what the gate's comments remember and what this run's verdicts
+// file says (spec section 11, amendments 63 and 91). Any veto wins, in
+// both directions and across pull requests, and a remembered clean
+// verdict counts where this run has no answer, on an event's run as on
+// the schedule.
 func TestAnswers(t *testing.T) {
 	_, reviewer := defaults(t)
 	other := strings.Repeat("0", 64)
@@ -50,69 +52,72 @@ func TestAnswers(t *testing.T) {
 	recalled := &wire.Verdict{Key: keyA, Fingerprint: reviewer, Read: allow.ReadPartial}
 	for _, tc := range []struct {
 		name string
-		old  marker
-		file *wire.Verdict // nil: the file has no entry for the key
-		// want is the entry that counts on an event's run, and scheduled
-		// the one on a scheduled run; nil: no entry.
-		want, scheduled *wire.Verdict
-		stood           bool
+		// own is this pull request's comment, sibling another open one's.
+		own, sibling marker
+		file         *wire.Verdict // nil: the file has no entry for the key
+		want         *wire.Verdict // nil: no entry
+		stood        bool
 	}{
-		{"a remembered veto, and this run says nothing", remembered(reviewer, old), nil, stands, stands, true},
-		{"a remembered veto, and this run got no answer", remembered(reviewer, old), this(allow.ReadNone, nil), stands, stands, true},
-		{"a remembered veto, and the reviewer will not take the read now", remembered(reviewer, old), this(allow.ReadRefused, nil), stands, stands, true},
-		{"a remembered veto, and this run says no veto", remembered(reviewer, old), this(allow.ReadFull, nil), stands, stands, true},
-		{"a remembered veto, and this run objects again", remembered(reviewer, old), this(allow.ReadFull, now), this(allow.ReadFull, now), this(allow.ReadFull, now), false},
+		{"a remembered veto, and this run says nothing", remembered(reviewer, old), marker{}, nil, stands, true},
+		{"a remembered veto, and this run got no answer", remembered(reviewer, old), marker{}, this(allow.ReadNone, nil), stands, true},
+		{"a remembered veto, and the reviewer will not take the read now", remembered(reviewer, old), marker{}, this(allow.ReadRefused, nil), stands, true},
+		{"a remembered veto, and this run says no veto", remembered(reviewer, old), marker{}, this(allow.ReadFull, nil), stands, true},
+		{"a remembered veto, and this run objects again", remembered(reviewer, old), marker{}, this(allow.ReadFull, now), this(allow.ReadFull, now), false},
 
-		{"a remembered clean read, and this run objects", remembered(reviewer, nil), this(allow.ReadFull, now), this(allow.ReadFull, now), this(allow.ReadFull, now), false},
-		{"a remembered clean read, and this run says no veto", remembered(reviewer, nil), this(allow.ReadFull, nil), this(allow.ReadFull, nil), this(allow.ReadFull, nil), false},
-		{"a remembered clean read, and the reviewer will not take the read now", remembered(reviewer, nil), this(allow.ReadRefused, nil), this(allow.ReadRefused, nil), this(allow.ReadRefused, nil), false},
-		// An event's run asks the model, and a clean answer of an earlier
-		// run does not stand in for the one it did not get. The scheduled
-		// run does not ask about a read that has an answer, and takes the
-		// remembered one.
-		{"a remembered clean read, and this run got no answer", remembered(reviewer, nil), this(allow.ReadNone, nil), this(allow.ReadNone, nil), recalled, false},
-		{"a remembered clean read, and this run says nothing", remembered(reviewer, nil), nil, nil, recalled, false},
+		{"a remembered clean read, and this run objects", remembered(reviewer, nil), marker{}, this(allow.ReadFull, now), this(allow.ReadFull, now), false},
+		{"a remembered clean read, and this run says no veto", remembered(reviewer, nil), marker{}, this(allow.ReadFull, nil), this(allow.ReadFull, nil), false},
+		{"a remembered clean read, and the reviewer will not take the read now", remembered(reviewer, nil), marker{}, this(allow.ReadRefused, nil), this(allow.ReadRefused, nil), false},
+		// A clean answer of an earlier run stands in for one this run did
+		// not get, or did not ask for, on an event's run too.
+		{"a remembered clean read, and this run got no answer", remembered(reviewer, nil), marker{}, this(allow.ReadNone, nil), recalled, false},
+		{"a remembered clean read, and this run says nothing", remembered(reviewer, nil), marker{}, nil, recalled, false},
 
-		{"nothing remembered, and this run objects", marker{}, this(allow.ReadFull, now), this(allow.ReadFull, now), this(allow.ReadFull, now), false},
-		{"nothing remembered, and this run says no veto", marker{}, this(allow.ReadFull, nil), this(allow.ReadFull, nil), this(allow.ReadFull, nil), false},
-		{"nothing remembered, and this run got no answer", marker{}, this(allow.ReadNone, nil), this(allow.ReadNone, nil), this(allow.ReadNone, nil), false},
-		{"nothing remembered, and this run says nothing", marker{}, nil, nil, nil, false},
+		{"nothing remembered, and this run objects", marker{}, marker{}, this(allow.ReadFull, now), this(allow.ReadFull, now), false},
+		{"nothing remembered, and this run says no veto", marker{}, marker{}, this(allow.ReadFull, nil), this(allow.ReadFull, nil), false},
+		{"nothing remembered, and this run got no answer", marker{}, marker{}, this(allow.ReadNone, nil), this(allow.ReadNone, nil), false},
+		{"nothing remembered, and this run says nothing", marker{}, marker{}, nil, nil, false},
+
+		// Another open pull request with the same content: its comment
+		// counts as this one's would, and a veto in either stands over a
+		// clean read in the other.
+		{"another pull request remembers a clean read, and this run says nothing", marker{}, remembered(reviewer, nil), nil, recalled, false},
+		{"another pull request remembers a clean read, and this run got no answer", marker{}, remembered(reviewer, nil), this(allow.ReadNone, nil), recalled, false},
+		{"another pull request remembers a clean read, and this run objects", marker{}, remembered(reviewer, nil), this(allow.ReadFull, now), this(allow.ReadFull, now), false},
+		{"another pull request remembers a veto, and this run says no veto", marker{}, remembered(reviewer, old), this(allow.ReadFull, nil), stands, true},
+		{"another pull request remembers a veto, this one a clean read", remembered(reviewer, nil), remembered(reviewer, old), nil, stands, true},
+		{"another pull request remembers a clean read, this one a veto", remembered(reviewer, old), remembered(reviewer, nil), nil, stands, true},
+		{"another pull request remembers a veto, and this run objects again", marker{}, remembered(reviewer, old), this(allow.ReadFull, now), this(allow.ReadFull, now), false},
 
 		// Another prompt or model is another question: what gets past a
 		// veto besides a person and other content, and what a clean
 		// verdict does not outlive either.
-		{"a veto remembered under another fingerprint", remembered(other, old), this(allow.ReadFull, nil), this(allow.ReadFull, nil), this(allow.ReadFull, nil), false},
-		{"a veto remembered under another fingerprint, and this run says nothing", remembered(other, old), nil, nil, nil, false},
-		{"a clean read remembered under another fingerprint", remembered(other, nil), nil, nil, nil, false},
+		{"a veto remembered under another fingerprint", remembered(other, old), marker{}, this(allow.ReadFull, nil), this(allow.ReadFull, nil), false},
+		{"a veto remembered under another fingerprint, and this run says nothing", remembered(other, old), marker{}, nil, nil, false},
+		{"a clean read remembered under another fingerprint", remembered(other, nil), marker{}, nil, nil, false},
+		{"another pull request remembers a veto under another fingerprint", marker{}, remembered(other, old), nil, nil, false},
 	} {
-		for _, scheduled := range []bool{false, true} {
-			name, want := tc.name+", on an event", tc.want
-			if scheduled {
-				name, want = tc.name+", on the schedule", tc.scheduled
+		t.Run(tc.name, func(t *testing.T) {
+			file := wire.Verdicts{Version: wire.Version}
+			if tc.file != nil {
+				file.Verdicts = append(file.Verdicts, *tc.file)
 			}
-			t.Run(name, func(t *testing.T) {
-				file := wire.Verdicts{Version: wire.Version}
-				if tc.file != nil {
-					file.Verdicts = append(file.Verdicts, *tc.file)
-				}
-				// A verdict under another fingerprint is nobody's answer here.
-				file.Verdicts = append(file.Verdicts, wire.Verdict{Key: keyB, Fingerprint: other, Read: allow.ReadFull})
-				got, stood := answers(file, tc.old, reviewer, scheduled)
-				var wanted []wire.Verdict
-				if want != nil {
-					wanted = append(wanted, *want)
-				}
-				if !reflect.DeepEqual(append([]wire.Verdict(nil), got.Verdicts...), wanted) {
-					t.Errorf("verdicts %+v, want %+v", got.Verdicts, wanted)
-				}
-				if stood[keyA] != tc.stood || len(stood) > 1 {
-					t.Errorf("stood %v, want the key in it: %t", stood, tc.stood)
-				}
-				if _, err := wire.EncodeVerdicts(got); err != nil {
-					t.Errorf("the result is not a verdicts file: %v", err)
-				}
-			})
-		}
+			// A verdict under another fingerprint is nobody's answer here.
+			file.Verdicts = append(file.Verdicts, wire.Verdict{Key: keyB, Fingerprint: other, Read: allow.ReadFull})
+			got, stood := answers(file, []marker{tc.own, tc.sibling}, reviewer)
+			var wanted []wire.Verdict
+			if tc.want != nil {
+				wanted = append(wanted, *tc.want)
+			}
+			if !reflect.DeepEqual(append([]wire.Verdict(nil), got.Verdicts...), wanted) {
+				t.Errorf("verdicts %+v, want %+v", got.Verdicts, wanted)
+			}
+			if stood[keyA] != tc.stood || len(stood) > 1 {
+				t.Errorf("stood %v, want the key in it: %t", stood, tc.stood)
+			}
+			if _, err := wire.EncodeVerdicts(got); err != nil {
+				t.Errorf("the result is not a verdicts file: %v", err)
+			}
+		})
 	}
 }
 
