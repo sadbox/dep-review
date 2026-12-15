@@ -329,6 +329,66 @@ func TestReviewSkipsWhatWasAnswered(t *testing.T) {
 	}
 }
 
+// The reviews of one job share what they put before the reviewer (spec
+// section 11, amendment 90). A content key is asked about once in the
+// job: a later pull request with the same read gets the verdict the
+// first one got, a veto or a failure to answer as well as a clean one,
+// and counts as asked, so its file is written. A key on a pull request's
+// skip list is still skipped, and without Asked every review asks.
+func TestReviewAskedOncePerJob(t *testing.T) {
+	keyed := func(key string) func(artifact.Pair) (artifact.Prepared, error) {
+		return func(p artifact.Pair) (artifact.Prepared, error) {
+			out := preparedRead(p, "+x\n")
+			out.Key = strings.Repeat(key, 64)
+			return out, nil
+		}
+	}
+	prepare := map[string]func(artifact.Pair) (artifact.Prepared, error){
+		"example.com/clean": keyed("1"), "example.com/vetoed": keyed("2"), "example.com/failed": keyed("3"),
+	}
+	names := []string{"example.com/clean", "example.com/failed", "example.com/vetoed"}
+	first, _ := fetched(t, prepare, names...)
+	second, f := fetched(t, prepare, names...)
+	reviewer := &fakeReviewer{answers: map[string]func(veto.Request) (veto.Verdict, error){
+		"example.com/vetoed": vetoed(veto.Exfiltration, allow.ReadFull, "x"),
+		"example.com/failed": func(veto.Request) (veto.Verdict, error) { return veto.Verdict{}, errors.New("HTTP 429") },
+	}}
+
+	asked := Asked{}
+	got1 := reviewed(t, Review{Reviewer: reviewer, Fingerprint: finger, Answered: map[string]bool{}, Asked: asked}, first)
+	got2 := reviewed(t, Review{Reviewer: reviewer, Fingerprint: finger, Answered: map[string]bool{}, Asked: asked}, second)
+	if len(reviewer.requests) != 3 {
+		t.Fatalf("%d requests in the job, want one for each content key", len(reviewer.requests))
+	}
+	if !reflect.DeepEqual(got1, got2) || len(got2.Verdicts) != 3 {
+		t.Fatalf("the second pull request's verdicts\n%+v\nare not the first one's\n%+v", got2, got1)
+	}
+	d := allow.Decide(wire.Join(f, got2, finger), defaults(t).Policy(), now)
+	wantOutcome(t, d, allow.Person, allow.ReasonVeto)
+
+	// On a skip list: skipped, whatever the job asked before. Nothing
+	// else of this pull request is left, so no file.
+	out := filepath.Join(t.TempDir(), "verdicts")
+	all := map[string]bool{}
+	for _, u := range f.Facts.Updates {
+		all[u.Prepared.Key] = true
+	}
+	if _, err := (Review{Reviewer: reviewer, Fingerprint: finger, Answered: all, Asked: asked}).Run(context.Background(), second, out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(out, wire.VerdictsFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a verdicts file (%v) although every read was on the skip list", err)
+	}
+
+	// Without Asked, each review asks for itself.
+	reviewer.requests = nil
+	reviewed(t, Review{Reviewer: reviewer, Fingerprint: finger}, first)
+	reviewed(t, Review{Reviewer: reviewer, Fingerprint: finger}, second)
+	if len(reviewer.requests) != 6 {
+		t.Errorf("%d requests without Asked, want 6", len(reviewer.requests))
+	}
+}
+
 // The facts directory is believed only as far as internal/wire verified
 // it. One file too many, or one byte changed, and the reviewer is not
 // asked and no verdicts file is written.
