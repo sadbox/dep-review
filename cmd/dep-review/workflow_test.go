@@ -686,12 +686,13 @@ func TestNodePinned(t *testing.T) {
 	}
 }
 
-// The scheduled job, which reads the gate's comment without the app's
-// token, learns the app's name from the app_slug input, through env only;
+// The two jobs that read the gate's comments without the app's token,
+// refresh and fetch, learn the app's name from the app_slug input,
+// through env only, for the skip list (spec section 11, amendment 91);
 // publish checks the input against the app whose key it holds before it
-// decides anything; and the example sets it. No job of an event's run
-// before publish looks at the gate's comment, so none is told the name:
-// what the comment remembers does not reach the review job.
+// decides anything; and the example sets it. classify and the two review
+// jobs are not told the name: no verdict a comment remembers reaches a
+// review job, only the skip list.
 func TestAppSlugPassed(t *testing.T) {
 	g := readGate(t)
 	call := g[strings.Index(g, "workflow_call:"):strings.Index(g, "\n    secrets:\n")]
@@ -699,10 +700,12 @@ func TestAppSlugPassed(t *testing.T) {
 		t.Error("gate.yml does not declare a required app_slug input")
 	}
 	jobs := gateJobs(t)
-	if job := jobs["refresh"]; !strings.Contains(job, "APP_SLUG: ${{ inputs.app_slug }}") || !strings.Contains(job, `--app-slug "$APP_SLUG"`) {
-		t.Error("refresh does not get the app's slug from the input")
+	for _, name := range []string{"refresh", "fetch"} {
+		if job := jobs[name]; !strings.Contains(job, "APP_SLUG: ${{ inputs.app_slug }}") || !strings.Contains(job, `--app-slug "$APP_SLUG"`) {
+			t.Errorf("%s does not get the app's slug from the input", name)
+		}
 	}
-	for _, name := range []string{"classify", "fetch", "review", "reread"} {
+	for _, name := range []string{"classify", "review", "reread"} {
 		if job := jobs[name]; job == "" || strings.Contains(job, "app_slug") || strings.Contains(job, "app-slug") {
 			t.Errorf("%s is told the gate app's name, or is not a job", name)
 		}
@@ -1002,8 +1005,18 @@ func lookAgainCallers(t *testing.T, where, main, again string) {
 	if got := group(again); got != "dep-review-look-again" {
 		t.Errorf("%sdep-review-look-again.yaml: concurrency group %q", where, got)
 	}
-	if got := group(main); got == "" || !strings.Contains(got, "'schedule'") {
+	// One queue for the repository's Dependabot runs and the schedule,
+	// and anybody else's pull request out of it (spec section 11,
+	// amendment 91).
+	shared := "(github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.head_repository.full_name == github.repository && startsWith(github.event.workflow_run.head_branch, 'dependabot/'))) && 'dep-review' || format("
+	if got := group(main); !strings.HasPrefix(got, "${{ "+shared) {
 		t.Errorf("%sdep-review.yaml: concurrency group %q", where, got)
+	}
+	if !strings.Contains(main, "\n  cancel-in-progress: false\n  queue: max\n") {
+		t.Errorf("%sdep-review.yaml: its concurrency group does not queue every run", where)
+	}
+	if strings.Contains(again, "queue:") {
+		t.Errorf("%sdep-review-look-again.yaml: a look-again run keeps one waiting, the newest", where)
 	}
 	// The call itself is dep-review.yaml's: the pin, the permissions, the
 	// secrets, and every value but the one that makes it look again.

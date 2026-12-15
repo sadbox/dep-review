@@ -229,11 +229,12 @@ func TestScheduledReevaluation(t *testing.T) {
 		t.Fatalf("pulled version: %+v, want a person and no merge call", res)
 	}
 
-	// An event's run that got no answer is not helped by the memory: it
-	// asks the model itself (spec section 11, amendment 39).
+	// An event's run that has no answer of its own takes the remembered
+	// one as the schedule does (spec section 11, amendment 91, which takes
+	// back amendment 39's "an event's run always asks").
 	copied = copyOf()
-	if res := again(copied, due, false, nil); res.Action != ActionWait || res.Decision.Reasons[0] != allow.ReasonReadPending || copied.count("PUT", "/merge") != 0 {
-		t.Fatalf("an event's run without verdicts: %+v, want a wait for the read", res)
+	if res := again(copied, due, false, nil); res.Action != ActionMerged || copied.count("PUT", "/merge") != 1 {
+		t.Fatalf("an event's run without verdicts: %+v, want a merge on the remembered verdict", res)
 	}
 
 	// Old enough and still clean: merged, with the remembered verdict and
