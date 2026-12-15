@@ -18,11 +18,17 @@ on:
 
 permissions: {}
 
-# Keyed on the head repository too, so a fork PR on a same-named branch can't
-# share (and displace a queued run in) a Dependabot PR's group.
+# One run at a time in the repository for Dependabot's PRs and the schedule,
+# the rest queued in order (queue: max keeps up to 100 waiting), so a run
+# starts after the one before it published and finds what that run's model
+# answered in the gate's comments instead of asking again (dep-review spec,
+# amendment 91). A run for anybody else's PR (the trigger skipped) gets a
+# group of its own branch, keyed on the head repository too, so it never
+# takes a place in that queue: it does nothing and ends at once.
 concurrency:
-  group: dep-review-${{ github.event.workflow_run.head_repository.full_name || 'schedule' }}-${{ github.event.workflow_run.head_branch || 'schedule' }}
+  group: ${{ github.event.workflow_run.conclusion == 'skipped' && format('dep-review-{0}-{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch) || 'dep-review' }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   gate:

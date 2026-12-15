@@ -474,8 +474,12 @@ PR opened or pushed to
        └─ workflow_run → gate.yml (nothing runs when the trigger's job was skipped)
             build     the gate, from the workflow's own commit
             classify  Dependabot's alone? head still current?     (read-only token)
-            fetch     change set, facts, artifacts, text chunks    (read-only token)
-            review    one tool-less model request per chunk        (OIDC token only)
+            fetch     change set, facts, artifacts, text chunks,   (read-only token)
+                      and which reads a gate comment on an open
+                      Dependabot PR already answers
+            review    one tool-less model request per chunk of     (OIDC token only)
+                      a read no such comment answers; skipped
+                      when there is none
             publish   decide, comment, status, merge               (gate app)
 schedule → gate.yml
             build
@@ -738,6 +742,15 @@ and it then gets no status, comment or notification.
   was read. publish takes a verdict from reread's own artifact or from
   the comment, which it reads itself. A wrong list makes the model answer
   twice or leaves a read waiting; it cannot make a read count.
+- **Remembered verdicts, on every path.** fetch, like refresh, reads the
+  gate's comments on the repository's open Dependabot pull requests and
+  hands the review job only a list of reads to skip. publish, on an
+  event's run and a scheduled one, reads the same comments itself and
+  takes a remembered verdict for a read this run has no answer for, from
+  this pull request's comment or another's, when the content key and the
+  reviewer fingerprint are this read's. A veto in any of them stands
+  over a clean verdict in another. Only a comment the gate app wrote
+  counts (spec section 11, amendment 91).
 - **A look-again run** is the scheduled path without reread, whatever
   event the caller starts it on. Nothing of that event says which pull
   requests are evaluated or how one is decided: classify, the one job
