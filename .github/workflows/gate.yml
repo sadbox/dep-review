@@ -726,7 +726,7 @@ jobs:
           diff <(find . -type f ! -path ./SHA256SUMS | sort) <(cut -c67- ./SHA256SUMS | sort)
       - name: Gate app token (this repository only)
         id: app
-        uses: actions/create-github-app-token@v3.4.0
+        uses: actions/create-github-app-token@v3.5.0
         with:
           app-id: ${{ vars.DEP_REVIEW_APP_ID }}
           private-key: ${{ secrets.DEP_REVIEW_APP_KEY }}
