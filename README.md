@@ -484,7 +484,8 @@ schedule → gate.yml
                       identity proof and the facts again, and which
                       reads the model need not be asked about now
             reread    one tool-less model request per chunk of     (OIDC token only)
-                      a read that has no answer yet; not on a
+                      a read that has no answer yet, once for
+                      each content key in the run; not on a
                       manual dispatch
             publish   the identity proof once more, then decide    (gate app)
                       on the facts, reread's verdicts and what

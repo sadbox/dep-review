@@ -157,7 +157,10 @@ func TestReread(t *testing.T) {
 	if err := reread(context.Background(), reviewer, fingerprint, filepath.Join(in, "refreshed"), out); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"example.com/asked", "example.com/foreign-list"}; !slices.Equal(reviewer.names, want) {
+	// #4's read has #1's content key (every read here does): the model is
+	// asked about it once in the job, and #4 gets #1's verdict (spec
+	// section 11, amendment 90).
+	if want := []string{"example.com/asked"}; !slices.Equal(reviewer.names, want) {
 		t.Errorf("asked about %v, want %v", reviewer.names, want)
 	}
 	entries, err := os.ReadDir(out)
@@ -171,12 +174,14 @@ func TestReread(t *testing.T) {
 	if !slices.Equal(wrote, []string{"1", "4"}) {
 		t.Errorf("verdicts written for %v, want #1 and #4: a file means the model was asked", wrote)
 	}
-	b, err := os.ReadFile(filepath.Join(out, "1", wire.VerdictsFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v, err := wire.DecodeVerdicts(b); err != nil || len(v.Verdicts) != 1 || v.Verdicts[0] != (wire.Verdict{Key: testKey, Fingerprint: fingerprint, Read: allow.ReadFull}) {
-		t.Errorf("#1's verdicts: %+v, %v", v, err)
+	for _, number := range []string{"1", "4"} {
+		b, err := os.ReadFile(filepath.Join(out, number, wire.VerdictsFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, err := wire.DecodeVerdicts(b); err != nil || len(v.Verdicts) != 1 || v.Verdicts[0] != (wire.Verdict{Key: testKey, Fingerprint: fingerprint, Read: allow.ReadFull}) {
+			t.Errorf("#%s's verdicts: %+v, %v", number, v, err)
+		}
 	}
 
 	// Out of time before a pull request: nobody is asked, and no file
@@ -190,6 +195,62 @@ func TestReread(t *testing.T) {
 	if entries, err := os.ReadDir(out); err != nil || len(entries) != 0 || len(reviewer.names) != 0 {
 		t.Errorf("out of time: %d files, %v, asked about %v", len(entries), err, reviewer.names)
 	}
+}
+
+// Out of time in the middle of a job: a later pull request whose read the
+// job already asked about still gets that verdict, and one whose read it
+// did not gets no file and nobody is asked (spec section 11, amendment
+// 90).
+func TestRereadOutOfTimeKeepsWhatWasAsked(t *testing.T) {
+	_, fingerprint := reviewerSettings(t)
+	none := wire.Verdicts{Version: wire.Version, Verdicts: []wire.Verdict{}}
+	in := t.TempDir()
+	writeRefreshed(t, in, 1, nil, &none)
+	writeRefreshed(t, in, 2, func(f *wire.Facts) {
+		f.Facts.Updates[0].Name, f.Facts.Updates[0].Prepared.Key = "example.com/late", strings.Repeat("5", 64)
+	}, &none)
+	writeRefreshed(t, in, 3, nil, &none)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	reviewer := &cancellingReviewer{cancel: cancel, at: "example.com/late"}
+	out := filepath.Join(in, "reverdicts")
+	if err := reread(ctx, reviewer, fingerprint, filepath.Join(in, "refreshed"), out); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{goodFacts().Facts.Updates[0].Name, "example.com/late"}; !slices.Equal(reviewer.names, want) {
+		t.Errorf("asked about %v, want %v", reviewer.names, want)
+	}
+	for number, want := range map[string]bool{"1": true, "2": true, "3": true} {
+		_, err := os.Stat(filepath.Join(out, number, wire.VerdictsFile))
+		if (err == nil) != want {
+			t.Errorf("#%s: verdicts file %v, want one: %v", number, err == nil, want)
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(out, "3", wire.VerdictsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := wire.DecodeVerdicts(b); err != nil || len(v.Verdicts) != 1 || v.Verdicts[0] != (wire.Verdict{Key: testKey, Fingerprint: fingerprint, Read: allow.ReadFull}) {
+		t.Errorf("#3's verdicts: %+v, %v", v, err)
+	}
+}
+
+// cancellingReviewer answers no veto, and ends the job's time when it is
+// asked about the read named at, which then gets no answer.
+type cancellingReviewer struct {
+	countingReviewer
+	cancel func()
+	at     string
+}
+
+func (r *cancellingReviewer) Review(ctx context.Context, req veto.Request) (veto.Verdict, error) {
+	if req.Read.Pair.Name == r.at {
+		r.names = append(r.names, req.Read.Pair.Name)
+		r.cancel()
+		return veto.Verdict{}, ctx.Err()
+	}
+	return r.countingReviewer.Review(ctx, req)
 }
 
 // markerRE finds the gate's marker in a comment as the request to the API
