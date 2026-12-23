@@ -139,13 +139,16 @@ func (c *Client) Review(ctx context.Context, req Request) (Verdict, error) {
 	}
 	total := len(p.Chunks)
 	var notes []string
+	// One budget for the whole read: a rate limit is the organization's,
+	// so its waits are shared by every chunk of the read.
+	rateLimitWait := time.Duration(c.conf.RateLimitWaitSeconds) * time.Second
 	for i := range p.Chunks {
 		// rand.Text is at least 128 random bits, new for every request.
 		body, err := requestBody(c.conf, userMessage(p, i, rand.Text()))
 		if err != nil {
 			return Verdict{}, fmt.Errorf("veto: %w", err)
 		}
-		a, err := c.ask(ctx, body, i, total)
+		a, err := c.ask(ctx, body, i, total, &rateLimitWait)
 		if err != nil {
 			return Verdict{}, fmt.Errorf("veto: %s: part %d of %d: %w", p.Pair.Name, i+1, total, err)
 		}
@@ -173,8 +176,8 @@ func (c *Client) Review(ctx context.Context, req Request) (Verdict, error) {
 }
 
 // ask sends one chunk's request and reads the answer.
-func (c *Client) ask(ctx context.Context, body []byte, chunk, total int) (chunkAnswer, error) {
-	raw, requestID, err := c.send(ctx, messagesPath, body)
+func (c *Client) ask(ctx context.Context, body []byte, chunk, total int, rateLimitWait *time.Duration) (chunkAnswer, error) {
+	raw, requestID, err := c.send(ctx, messagesPath, body, rateLimitWait)
 	if err != nil {
 		return chunkAnswer{}, err
 	}
@@ -213,6 +216,59 @@ type APIError struct {
 	RequestID string
 
 	retry bool
+	code  string // error.details.error_code, when the API sent one
+}
+
+// spendLimitCode is the error code of a 429 for the spend limit, which
+// lasts until the month is out (the error codes in the API's
+// documentation). Today the limit the owner set on the key comes back as
+// a 400, which is final already.
+const spendLimitCode = "enforced_spend_limit_reached"
+
+// rateLimited says the API refused for the rate limit, a wait of seconds
+// to a minute: a 429 it says to retry (the spend limit's never is).
+func (e *APIError) rateLimited() bool {
+	return e.Status == http.StatusTooManyRequests && e.retry
+}
+
+// errorCode is error.details.error_code in an error body, as a token fit
+// for a log line, or "".
+func errorCode(b []byte) string {
+	var e struct {
+		Error struct {
+			Details struct {
+				ErrorCode string `json:"error_code"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(b, &e) != nil {
+		return ""
+	}
+	return safeToken(e.Error.Details.ErrorCode)
+}
+
+// rateLimitResets are the headers that say when a rate limit refills
+// (RFC 3339), read when a 429 has no Retry-After.
+var rateLimitResets = []string{
+	"Anthropic-Ratelimit-Input-Tokens-Reset",
+	"Anthropic-Ratelimit-Output-Tokens-Reset",
+	"Anthropic-Ratelimit-Tokens-Reset",
+	"Anthropic-Ratelimit-Requests-Reset",
+}
+
+// resetWait is how long until the latest of the refill times h names,
+// rounded up to a second, or 0 when it names none in the future.
+func resetWait(h http.Header, now time.Time) time.Duration {
+	var latest time.Time
+	for _, k := range rateLimitResets {
+		if at, err := time.Parse(time.RFC3339, h.Get(k)); err == nil && at.After(latest) {
+			latest = at
+		}
+	}
+	if !latest.After(now) {
+		return 0
+	}
+	return latest.Sub(now).Truncate(time.Second) + time.Second
 }
 
 // Error implements error: the status, then the API's type and message.
@@ -240,8 +296,18 @@ func (e *APIError) Error() string {
 // any response; an x-should-retry header overrides the status. A 401 is
 // retried once, when the credentials can be renewed. Every other status
 // is final.
-func (c *Client) send(ctx context.Context, path string, body []byte) (raw []byte, requestID string, err error) {
+//
+// A 429 for the rate limit is not an attempt used: it is waited out from
+// rateLimitWait, the read's budget for such waits, which each one takes
+// from (spec section 11, amendment 92). The organization's limit is on
+// input tokens a minute, and a read of a dozen large chunks, or a few
+// reads in the callers at once, run into it in the normal course; three
+// attempts were not enough to get past it, and a read cut off part way
+// is paid for and gives no verdict. A 429 for the spend limit is final:
+// nothing comes of asking before the month is out.
+func (c *Client) send(ctx context.Context, path string, body []byte, rateLimitWait *time.Duration) (raw []byte, requestID string, err error) {
 	renewed := false
+	limited := 0 // rate-limited answers so far, for the backoff
 	for attempt := 1; ; attempt++ {
 		var retryAfter time.Duration
 		raw, requestID, retryAfter, err = c.post(ctx, path, body)
@@ -259,6 +325,28 @@ func (c *Client) send(ctx context.Context, path string, body []byte) (raw []byte
 		switch {
 		case errors.As(err, &apiErr):
 			switch {
+			case apiErr.rateLimited():
+				limited++
+				w := retryAfter
+				if w <= 0 {
+					w = min(retryBase<<min(limited-1, 5), maxRetryAfter)
+				}
+				if w > maxRetryAfter {
+					return nil, "", fmt.Errorf("%w; the API asks to wait %s, longer than this client waits", err, w)
+				}
+				if w > *rateLimitWait {
+					return nil, "", fmt.Errorf("%w; the read's wait for the rate limit is spent", err)
+				}
+				if dl, ok := ctx.Deadline(); ok && time.Until(dl) < w {
+					return nil, "", fmt.Errorf("%w; the run's time is up before the rate limit lets go", err)
+				}
+				*rateLimitWait -= w
+				c.logf("veto: rate limited, next in %s (%s of the read's rate-limit wait left): %v", w, *rateLimitWait, err)
+				if err := c.sleep(ctx, w); err != nil {
+					return nil, "", err
+				}
+				attempt-- // not an attempt used
+				continue
 			case apiErr.Status == http.StatusUnauthorized && !renewed && c.creds.Rejected():
 				renewed, wait = true, 0
 			case apiErr.retry && retryAfter > 0:
@@ -322,6 +410,7 @@ func (c *Client) post(ctx context.Context, path string, body []byte) (raw []byte
 	if resp.StatusCode != http.StatusOK {
 		apiErr := &APIError{Status: resp.StatusCode, RequestID: requestID}
 		apiErr.Type, apiErr.Message = errorSummary(raw)
+		apiErr.code = errorCode(raw)
 		s := resp.StatusCode
 		apiErr.retry = s == http.StatusRequestTimeout || s == http.StatusConflict || s == http.StatusTooManyRequests || s >= 500
 		switch resp.Header.Get("X-Should-Retry") {
@@ -330,8 +419,13 @@ func (c *Client) post(ctx context.Context, path string, body []byte) (raw []byte
 		case "false":
 			apiErr.retry = false
 		}
+		if apiErr.code == spendLimitCode {
+			apiErr.retry = false // until the month is out, whatever the headers say
+		}
 		if secs, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && secs > 0 {
 			wait = time.Duration(secs) * time.Second
+		} else if s == http.StatusTooManyRequests {
+			wait = resetWait(resp.Header, time.Now())
 		}
 		return nil, requestID, wait, apiErr
 	}

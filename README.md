@@ -404,6 +404,7 @@ scripts off").
 | `own_workflows` | `sadbox/ci`, `sadbox/dep-review`, with their IDs (see above) |
 | `chunk_bytes`, `max_chunks` | 400000, 12 |
 | `model`, `effort`, `context_tokens`, `max_output_tokens`, `request_timeout_seconds`, `attempts` | `claude-opus-5-5`, `high`, ... |
+| `rate_limit_wait_seconds` | 900: how long one read may wait out the API's rate limit in all, besides `attempts` |
 
 The list names the publishers whose major updates and new packages may
 merge, and the only Docker images that may. A major update of a
