@@ -130,8 +130,8 @@ func (c *Client) logf(format string, args ...any) {
 //
 // ctx bounds the whole review. Without a deadline the worst case is
 // max_chunks times attempts times the request timeout, plus the backoff
-// between attempts and up to rate_limit_wait_seconds of waiting out the
-// rate limit, so the caller should set one.
+// between attempts, up to rate_limit_wait_seconds of waiting out the
+// rate limit and the requests that met it, so the caller should set one.
 func (c *Client) Review(ctx context.Context, req Request) (Verdict, error) {
 	p := req.Read
 	if err := checkRead(c.conf, p); err != nil {
@@ -273,7 +273,9 @@ func resetWait(h http.Header, now time.Time) time.Duration {
 // (RFC 9110), or 0 when there is none to wait for.
 func retryAfterWait(v string, now time.Time) time.Duration {
 	if secs, err := strconv.Atoi(v); err == nil {
-		return time.Duration(max(secs, 0)) * time.Second
+		// Past a day the exact value does not matter (it is far over
+		// the cap), and a large one would overflow the Duration.
+		return time.Duration(min(max(secs, 0), 86400)) * time.Second
 	}
 	if at, err := http.ParseTime(v); err == nil {
 		return untilSecond(at, now)
@@ -288,6 +290,9 @@ func untilSecond(at, now time.Time) time.Duration {
 		return 0
 	}
 	d := at.Sub(now)
+	if d > 24*time.Hour {
+		return d // far over the cap; rounding a saturated Duration would overflow it
+	}
 	if r := d % time.Second; r != 0 {
 		d += time.Second - r
 	}
