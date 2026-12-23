@@ -196,8 +196,11 @@ func (c *Client) ask(ctx context.Context, body []byte, chunk, total int, rateLim
 	}
 	// Request bytes next to input tokens is the measurement the chunk
 	// budget's token-per-byte assumption can be checked against.
-	c.logf("veto: part %d of %d: %d request bytes, %d input tokens (%d written to the cache, %d read from it), %d output tokens, stop_reason %s, request-id %s: %s",
-		chunk+1, total, len(body), resp.Usage.InputTokens, resp.Usage.CacheCreationInputTokens, resp.Usage.CacheReadInputTokens, resp.Usage.OutputTokens, safeToken(resp.StopReason), requestID, outcome)
+	// input_tokens counts only what was neither written to the cache nor
+	// read from it, so the total is the three together.
+	u := resp.Usage
+	c.logf("veto: part %d of %d: %d request bytes, %d input tokens (%d of them written to the cache, %d read from it), %d output tokens, stop_reason %s, request-id %s: %s",
+		chunk+1, total, len(body), u.InputTokens+u.CacheCreationInputTokens+u.CacheReadInputTokens, u.CacheCreationInputTokens, u.CacheReadInputTokens, u.OutputTokens, safeToken(resp.StopReason), requestID, outcome)
 	if err != nil {
 		return chunkAnswer{}, fmt.Errorf("%w (request-id %s)", err, requestID)
 	}

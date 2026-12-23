@@ -668,7 +668,7 @@ func TestLogfNeverSeesText(t *testing.T) {
 	if strings.Contains(log.String(), secret) || strings.Contains(log.String(), f.apiKey) {
 		t.Errorf("log carries chunk text, model text or the key:\n%s", log.String())
 	}
-	for _, want := range []string{"1234 input tokens", "56 output tokens", "request-id req_fake_1", "exfiltration", "attempt 1 of 3 failed"} {
+	for _, want := range []string{"1234 input tokens (200 of them written to the cache, 34 read from it)", "56 output tokens", "request-id req_fake_1", "exfiltration", "attempt 1 of 3 failed"} {
 		if !strings.Contains(log.String(), want) {
 			t.Errorf("log lacks %q:\n%s", want, log.String())
 		}

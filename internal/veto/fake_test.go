@@ -404,7 +404,7 @@ func messageJSON(stop string, details any, blocks ...block) string {
 		"stop_reason":   stop,
 		"stop_sequence": nil,
 		"stop_details":  details,
-		"usage":         map[string]int{"input_tokens": 1234, "output_tokens": 56},
+		"usage":         map[string]int{"input_tokens": 1000, "cache_creation_input_tokens": 200, "cache_read_input_tokens": 34, "output_tokens": 56},
 	})
 	if err != nil {
 		panic(err)
