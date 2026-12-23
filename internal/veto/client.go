@@ -129,8 +129,9 @@ func (c *Client) logf(format string, args ...any) {
 // read on (spec section 11, amendment 53).
 //
 // ctx bounds the whole review. Without a deadline the worst case is
-// max_chunks times attempts times the request timeout, so the caller
-// should set one.
+// max_chunks times attempts times the request timeout, plus the backoff
+// between attempts and up to rate_limit_wait_seconds of waiting out the
+// rate limit, so the caller should set one.
 func (c *Client) Review(ctx context.Context, req Request) (Verdict, error) {
 	p := req.Read
 	if err := checkRead(c.conf, p); err != nil {
@@ -265,10 +266,32 @@ func resetWait(h http.Header, now time.Time) time.Duration {
 			latest = at
 		}
 	}
-	if !latest.After(now) {
+	return untilSecond(latest, now)
+}
+
+// retryAfterWait reads a Retry-After value, seconds or an HTTP date
+// (RFC 9110), or 0 when there is none to wait for.
+func retryAfterWait(v string, now time.Time) time.Duration {
+	if secs, err := strconv.Atoi(v); err == nil {
+		return time.Duration(max(secs, 0)) * time.Second
+	}
+	if at, err := http.ParseTime(v); err == nil {
+		return untilSecond(at, now)
+	}
+	return 0
+}
+
+// untilSecond is the time from now to at, rounded up to a whole second,
+// or 0 when at is not after now.
+func untilSecond(at, now time.Time) time.Duration {
+	if !at.After(now) {
 		return 0
 	}
-	return latest.Sub(now).Truncate(time.Second) + time.Second
+	d := at.Sub(now)
+	if r := d % time.Second; r != 0 {
+		d += time.Second - r
+	}
+	return d
 }
 
 // Error implements error: the status, then the API's type and message.
@@ -422,9 +445,8 @@ func (c *Client) post(ctx context.Context, path string, body []byte) (raw []byte
 		if apiErr.code == spendLimitCode {
 			apiErr.retry = false // until the month is out, whatever the headers say
 		}
-		if secs, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && secs > 0 {
-			wait = time.Duration(secs) * time.Second
-		} else if s == http.StatusTooManyRequests {
+		wait = retryAfterWait(resp.Header.Get("Retry-After"), time.Now())
+		if wait <= 0 && s == http.StatusTooManyRequests {
 			wait = resetWait(resp.Header, time.Now())
 		}
 		return nil, requestID, wait, apiErr

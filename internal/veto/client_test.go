@@ -841,6 +841,11 @@ func TestResetWait(t *testing.T) {
 		t.Errorf("the latest reset: %s, want 42s", got)
 	}
 	h = http.Header{}
+	h.Set("Anthropic-Ratelimit-Input-Tokens-Reset", now.Add(time.Minute).Format(time.RFC3339))
+	if got := resetWait(h, now); got != time.Minute {
+		t.Errorf("a reset a whole minute away: %s, want 1m0s, not past the cap", got)
+	}
+	h = http.Header{}
 	h.Set("Anthropic-Ratelimit-Tokens-Reset", now.Add(-time.Minute).Format(time.RFC3339))
 	h.Set("Anthropic-Ratelimit-Output-Tokens-Reset", "soon")
 	if got := resetWait(h, now); got != 0 {
@@ -868,5 +873,25 @@ func TestRateLimitResetHeader(t *testing.T) {
 	}
 	if len(*waits) != 1 || (*waits)[0] < 18*time.Second || (*waits)[0] > 21*time.Second {
 		t.Errorf("waits = %v, want about 20s", *waits)
+	}
+}
+
+func TestRetryAfterWait(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		v    string
+		want time.Duration
+	}{
+		{"7", 7 * time.Second},
+		{"0", 0},
+		{"-3", 0},
+		{"", 0},
+		{"soon", 0},
+		{now.Add(30 * time.Second).Format(http.TimeFormat), 30 * time.Second},
+		{now.Add(-30 * time.Second).Format(http.TimeFormat), 0},
+	} {
+		if got := retryAfterWait(tc.v, now); got != tc.want {
+			t.Errorf("retryAfterWait(%q) = %s, want %s", tc.v, got, tc.want)
+		}
 	}
 }
