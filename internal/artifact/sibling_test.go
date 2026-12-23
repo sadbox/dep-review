@@ -99,6 +99,19 @@ func TestAddedFileSameAsSibling(t *testing.T) {
 	}
 }
 
+// TestSameAsSiblingInBundle: in the bundle view too, a file that is its
+// sibling's text says so, not that lines were removed.
+func TestSameAsSiblingInBundle(t *testing.T) {
+	big := strings.Repeat("var bundled = 1;\n", bundleBytes/16+10)
+	old := map[string]string{"dist/v1.0.0/index.js": big}
+	newFiles := map[string]string{"dist/v1.0.0/index.js": big, "dist/v1.1.0/index.js": big}
+	got := text(prepareNPM(t, old, newFiles, Limits{ChunkBytes: 1 << 20, MaxChunks: 4}))
+	if !strings.Contains(got, "dist/v1.1.0/index.js (added; shown as its changes from dist/v1.0.0/index.js") ||
+		!strings.Contains(got, "there are none: it is the same text)") {
+		t.Fatalf("bundle header:\n%.400s", got)
+	}
+}
+
 func TestSiblingIndex(t *testing.T) {
 	old := &tree{files: map[string]file{
 		"a/v1.2.0/b/f.go":        {},
@@ -107,6 +120,10 @@ func TestSiblingIndex(t *testing.T) {
 		"a/v1.3.0/b/g.go":        {},
 		"x/v1.0.0/y/v3.0.0/f.go": {},
 		"x/v1.0.0/y/v2.0.0/f.go": {},
+		"s/2025/f.go":            {},
+		"t/v1.0.0+z/f.go":        {},
+		"t/v1.0.0+long/f.go":     {},
+		"u/v1/f.go":              {},
 	}}
 	x := newSiblingIndex(old)
 	for _, tc := range []struct{ path, want string }{
@@ -116,6 +133,9 @@ func TestSiblingIndex(t *testing.T) {
 		{"x/v1.0.0/y/v4.0.0/f.go", "x/v1.0.0/y/v3.0.0/f.go"},
 		{"x/v9.0.0/y/v4.0.0/f.go", ""}, // only the nearest version directory counts
 		{"f.go", ""},
+		{"s/2026/f.go", ""},                     // a year is not a version
+		{"t/v3.0.0/f.go", "t/v1.0.0+long/f.go"}, // a tie: the longer path
+		{"u/v2/f.go", ""},                       // x/mod's shorthand is not a version here
 	} {
 		got, ok := x.sibling(tc.path)
 		if got != tc.want || ok != (tc.want != "") {

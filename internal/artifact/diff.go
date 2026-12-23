@@ -140,20 +140,23 @@ func readChanged(ctx context.Context, kind Kind, oldTree, newTree *tree, changed
 		}
 		if sibling != "" {
 			// The comparison counts only when it shows less than the
-			// whole file would: a sibling that is not like the new file
-			// adds its own lines as removed ones.
+			// whole file would, as the chunks count it (escaped, with
+			// the header): a sibling that is not like the new file adds
+			// its own lines as removed ones.
 			whole, wholeMore, err := render(ctx, d, bundle, nil, content)
 			if err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", escapeLine(p), err)
 			}
-			if size(hunks) < size(whole) {
-				status += "; shown as its changes from " + escapeLine(sibling) +
-					", a file of the same name in the old version under a directory named for another version"
+			from := status + "; shown as its changes from " + escapeLine(sibling) +
+				", a file of the same name in the old version under a directory named for another version" + more
+			if shown(from, hunks) < shown(status+wholeMore, whole) {
+				status = from
 			} else {
-				hunks, more = whole, wholeMore
+				hunks, status = whole, status+wholeMore
 			}
+		} else {
+			status += more
 		}
-		status += more
 		s.bundle = bundle
 		for _, h := range hunks {
 			h = escapeText(h)
@@ -170,6 +173,10 @@ func readChanged(ctx context.Context, kind Kind, oldTree, newTree *tree, changed
 // view or as a diff, and what the header says of the view.
 func render(ctx context.Context, d *differ, bundle bool, before, content []byte) ([]string, string, error) {
 	switch {
+	case before != nil && bytes.Equal(before, content):
+		// Only an added file compared with its sibling can be the
+		// same as what it is compared with; git prints nothing then.
+		return nil, "; there are none: it is the same text", nil
 	case bundle:
 		hunks := newLines(before, content)
 		more := fmt.Sprintf("; larger than %d KB, so only the lines that occur nowhere in the old version are shown, with %d lines around each",
@@ -180,20 +187,18 @@ func render(ctx context.Context, d *differ, bundle bool, before, content []byte)
 		return hunks, more, nil
 	case len(content) == 0 && len(before) == 0:
 		return nil, "; empty", nil
-	case before != nil && bytes.Equal(before, content):
-		// Only an added file compared with its sibling can be the
-		// same as what it is compared with; git prints nothing then.
-		return nil, "; there are none: it is the same text", nil
 	default:
 		hunks, err := d.diff(ctx, before, content)
 		return hunks, "", err
 	}
 }
 
-func size(hunks []string) int {
-	n := 0
+// shown is how many bytes a section takes in a chunk: its header line
+// and its hunks, escaped.
+func shown(status string, hunks []string) int {
+	n := len(status) + 1
 	for _, h := range hunks {
-		n += len(h)
+		n += len(escapeText(h))
 	}
 	return n
 }
@@ -216,10 +221,12 @@ func newSiblingIndex(old *tree) siblingIndex {
 	x := siblingIndex{}
 	for p := range old.files {
 		parts := strings.Split(p, "/")
-		for i := range len(parts) - 1 {
+		// Only the nearest version directory: sibling looks up no other.
+		for i := len(parts) - 2; i >= 0; i-- {
 			if v, ok := versionName(parts[i]); ok {
 				k := blankPart(parts, i)
 				x[k] = append(x[k], siblingFile{v, p})
+				break
 			}
 		}
 	}
@@ -240,8 +247,10 @@ func (x siblingIndex) sibling(p string) (string, bool) {
 			if semver.Compare(c.version, v) == 0 {
 				continue
 			}
-			if best.path == "" || semver.Compare(c.version, best.version) > 0 ||
-				(semver.Compare(c.version, best.version) == 0 && c.path > best.path) {
+			switch cmp := semver.Compare(c.version, best.version); {
+			case best.path == "", cmp > 0,
+				cmp == 0 && len(c.path) > len(best.path),
+				cmp == 0 && len(c.path) == len(best.path) && c.path > best.path:
 				best = c
 			}
 		}
@@ -251,12 +260,15 @@ func (x siblingIndex) sibling(p string) (string, bool) {
 }
 
 // versionName is a directory name read as a semantic version, with the
-// "v" it may lack.
+// "v" it may lack: major, minor and patch, as semver.org has it, and not
+// x/mod's shorthands, which would make any number (a year, say) one.
 func versionName(s string) (string, bool) {
 	if !strings.HasPrefix(s, "v") {
 		s = "v" + s
 	}
-	return s, semver.IsValid(s)
+	core, _, _ := strings.Cut(s, "+")
+	core, _, _ = strings.Cut(core, "-")
+	return s, semver.IsValid(s) && strings.Count(core, ".") == 2
 }
 
 func blankPart(parts []string, i int) string {
