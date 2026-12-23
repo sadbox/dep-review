@@ -277,6 +277,9 @@ func retryAfterWait(v string, now time.Time) time.Duration {
 		// the cap), and a large one would overflow the Duration.
 		return time.Duration(min(max(secs, 0), 86400)) * time.Second
 	}
+	if v != "" && strings.Trim(v, "0123456789") == "" {
+		return 24 * time.Hour // too many digits for an int: far over the cap
+	}
 	if at, err := http.ParseTime(v); err == nil {
 		return untilSecond(at, now)
 	}

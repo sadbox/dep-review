@@ -890,6 +890,7 @@ func TestRetryAfterWait(t *testing.T) {
 		{now.Add(30 * time.Second).Format(http.TimeFormat), 30 * time.Second},
 		{now.Add(-30 * time.Second).Format(http.TimeFormat), 0},
 		{"99999999999999999", 24 * time.Hour},
+		{"999999999999999999999999", 24 * time.Hour},
 	} {
 		if got := retryAfterWait(tc.v, now); got != tc.want {
 			t.Errorf("retryAfterWait(%q) = %s, want %s", tc.v, got, tc.want)
