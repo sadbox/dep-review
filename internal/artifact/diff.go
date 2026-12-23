@@ -138,6 +138,7 @@ func readChanged(ctx context.Context, kind Kind, oldTree, newTree *tree, changed
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", escapeLine(p), err)
 		}
+		hunks = escapeAll(hunks)
 		if sibling != "" {
 			// The comparison counts only when it shows less than the
 			// whole file would, as the chunks count it (escaped, with
@@ -147,6 +148,7 @@ func readChanged(ctx context.Context, kind Kind, oldTree, newTree *tree, changed
 			if err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", escapeLine(p), err)
 			}
+			whole = escapeAll(whole)
 			from := status + "; shown as its changes from " + escapeLine(sibling) +
 				", a file of the same name in the old version under a directory named for another version" + more
 			if shown(from, hunks) < shown(status+wholeMore, whole) {
@@ -159,7 +161,6 @@ func readChanged(ctx context.Context, kind Kind, oldTree, newTree *tree, changed
 		}
 		s.bundle = bundle
 		for _, h := range hunks {
-			h = escapeText(h)
 			held += len(h)
 			s.hunks = append(s.hunks, h)
 		}
@@ -194,13 +195,22 @@ func render(ctx context.Context, d *differ, bundle bool, before, content []byte)
 }
 
 // shown is how many bytes a section takes in a chunk: its header line
-// and its hunks, escaped.
+// and its hunks, which are escaped already. A file split over chunks
+// repeats its header in each; that is not counted, and can tip the
+// choice only by the header's length a chunk.
 func shown(status string, hunks []string) int {
 	n := len(status) + 1
 	for _, h := range hunks {
-		n += len(escapeText(h))
+		n += len(h)
 	}
 	return n
+}
+
+func escapeAll(hunks []string) []string {
+	for i, h := range hunks {
+		hunks[i] = escapeText(h)
+	}
+	return hunks
 }
 
 // siblingIndex finds, for a file only the new version has, the file of

@@ -99,6 +99,32 @@ func TestAddedFileSameAsSibling(t *testing.T) {
 	}
 }
 
+// TestSiblingViewCountsTheHeader: when the comparison's hunks are a
+// little smaller but its longer header makes the section larger, the
+// file is shown whole.
+func TestSiblingViewCountsTheHeader(t *testing.T) {
+	// Shown whole: one hunk of two added lines. Against the sibling: one
+	// line removed and one added, a little shorter as hunks, but the
+	// header naming the sibling is far longer than that difference.
+	// Twelve one-letter lines, the last one changed: the comparison is
+	// six short lines, the whole file thirteen, some 15 bytes more, and
+	// the header naming the sibling more than a hundred.
+	lines := "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\n"
+	old := map[string]string{"s/v1.0.0/a.go": lines + "l\n"}
+	newFiles := map[string]string{"s/v1.0.0/a.go": lines + "l\n", "s/v1.1.0/a.go": lines + "m\n"}
+	got := text(prepareNPM(t, old, newFiles, roomy))
+	if !strings.Contains(got, "== file: s/v1.1.0/a.go (added)\n") {
+		t.Fatalf("not shown whole:\n%s", got)
+	}
+	// The same file twice as long: now the comparison is the smaller.
+	long := strings.Repeat(lines, 20)
+	old = map[string]string{"s/v1.0.0/a.go": long + "l\n"}
+	newFiles = map[string]string{"s/v1.0.0/a.go": long + "l\n", "s/v1.1.0/a.go": long + "m\n"}
+	if got := text(prepareNPM(t, old, newFiles, roomy)); !strings.Contains(got, "(added; shown as its changes from s/v1.0.0/a.go") {
+		t.Fatalf("a long file is not compared:\n%.300s", got)
+	}
+}
+
 // TestSameAsSiblingInBundle: in the bundle view too, a file that is its
 // sibling's text says so, not that lines were removed.
 func TestSameAsSiblingInBundle(t *testing.T) {
