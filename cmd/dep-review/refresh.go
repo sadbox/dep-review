@@ -247,16 +247,27 @@ func (g *gathering) refresh(ctx context.Context, cfg land.Config, w land.Reevalu
 	// No model is asked here, and no verdict leaves this job: it parses
 	// what a pull request wrote. What it hands the job that asks is which
 	// reads to skip.
-	skip, ask := answered(w, facts, veto.FromConfig(g.conf).Fingerprint())
-	b, err := wire.EncodeVerdicts(skip)
+	ask, err = writeSkipList(dir, w, facts, veto.FromConfig(g.conf).Fingerprint())
 	if err != nil {
 		return false, false, err
 	}
-	log.Printf("refresh: #%d: %d prepared reads are not asked about in this run; some are: %t", w.Number, len(skip.Verdicts), ask)
-	if err := os.WriteFile(filepath.Join(dir, wire.AnsweredFile), b, 0o644); err != nil {
-		return false, false, err
-	}
 	return true, ask, nil
+}
+
+// writeSkipList writes the skip list (answered) for the job that asks
+// into dir, beside the facts, and logs it. ask says a prepared read is
+// left for the model.
+func writeSkipList(dir string, w land.Reevaluation, facts wire.Facts, fingerprint string) (ask bool, err error) {
+	skip, ask := answered(w, facts, fingerprint)
+	b, err := wire.EncodeVerdicts(skip)
+	if err != nil {
+		return false, err
+	}
+	log.Printf("#%d: %d prepared reads are not asked about in this run; some are: %t", w.Number, len(skip.Verdicts), ask)
+	if err := os.WriteFile(filepath.Join(dir, wire.AnsweredFile), b, 0o644); err != nil {
+		return false, err
+	}
+	return ask, nil
 }
 
 // answered is the skip list for one refreshed pull request: an entry for

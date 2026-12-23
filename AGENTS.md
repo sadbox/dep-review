@@ -112,8 +112,11 @@ the `go` line of `go.mod`.
     file, a comment included.
 - **What publish believes.** The facts, only about the pull request and head the identity proof
   covers: classify's on an event, its own run of the proof on a schedule. A verdict, only from a
-  review job's own artifact or from the gate's own comment, never from `fetch` or `refresh`. The
-  facts file has no member that says a model read an update.
+  review job's own artifact or from a comment the gate app wrote on one of the repository's open
+  Dependabot pull requests (its own or another's, for the same content key and reviewer
+  fingerprint; a veto in any stands: spec amendment 91), never from `fetch` or `refresh`, which
+  hand the review jobs only a list of reads to skip. The facts file has no member that says a model
+  read an update.
 - **The policy has no way in.** `config.Load` takes no argument and reads only the embedded
   `internal/config/policy/defaults.json`; nothing in a repository or a pull request changes a value.
   `replay` is the only reader of a policy file, and `cmd/dep-review/replay.go` the only file that
@@ -143,10 +146,11 @@ the `go` line of `go.mod`.
 - **A look-again run asks no model, whatever event starts it.** The `look_again` input (amendment
   88) runs `build` and `refresh` and keeps `classify`, `review` and `reread` out, each in its own
   condition (`TestLookAgain`). `build` never skips such a run for how the workflow run that started
-  it ended: the caller's concurrency group keeps one run waiting, and a run that did nothing could
-  take the place of the one that was needed. The caller's two workflows keep separate groups: a
-  look-again run in `dep-review.yaml`'s could displace a pull request's own run or the scheduled
-  one while it waits.
+  it ended: the look-again workflow's concurrency group keeps one run waiting, and a run that did
+  nothing could take the place of the one that was needed. The caller's two workflows keep separate
+  groups. `dep-review.yaml`'s queues every Dependabot and scheduled run of the repository in order
+  (`queue: max`, amendment 91), and a look-again run in it would take a place in that queue on
+  every push to the default branch.
 - **The `go` line of `go.mod` is the gate's toolchain** in callers too: the build job compiles with
   it, and `fetch` and `refresh` install it to run the go command for the Go facts. They take npm
   from a pinned Node major, and the gatherer refuses an npm outside majors 9 to 11.

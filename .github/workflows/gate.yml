@@ -126,8 +126,9 @@ jobs:
   # push to every other PR). Any other conclusion still classifies.
   #
   # A look-again run always runs, however the workflow run that started
-  # it ended. The caller's concurrency group keeps one run waiting, and a
-  # newer one takes its place: were a run for a cancelled or failed
+  # it ended. The caller's look-again workflow keeps one run waiting in
+  # its concurrency group, and a newer one takes its place: were a run
+  # for a cancelled or failed
   # workflow run to do nothing, it could take the place of the run for a
   # workflow run that passed, and nothing would look.
   build:
@@ -304,15 +305,20 @@ jobs:
           path: pr
           fetch-depth: 0
           persist-credentials: false
+      # The app's slug only to know the gate's comments by: what they
+      # remember makes the skip list, a hint for the review job (spec
+      # section 11, amendment 91). This job holds no app token.
       - name: Gather the facts
         id: fetch
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_SLUG: ${{ inputs.app_slug }}
         run: |
           "$RUNNER_TEMP/bin/dep-review" fetch \
             --classification "$RUNNER_TEMP/in/classification.json" \
             --repo-dir pr \
-            --out "$RUNNER_TEMP/facts"
+            --out "$RUNNER_TEMP/facts" \
+            --app-slug "$APP_SLUG"
       - name: Checksum the artifact
         id: sums
         run: |

@@ -2,7 +2,6 @@ package land
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -29,9 +28,10 @@ type Reevaluation struct {
 	// say wait. Such a pull request is evaluated from scratch. False: the
 	// gate's comment says wait.
 	Undecided bool
-	// Answered is the content keys the gate's comment remembers a verdict
-	// for under this build's reviewer fingerprint, clean or a veto: reads
-	// the model need not be asked about again. It is a hint for the job
+	// Answered is the content keys the gate's comments on the open
+	// Dependabot pull requests remember a verdict for under this build's
+	// reviewer fingerprint, clean or a veto, this one's and the others'
+	// (RememberedKeys): reads the model need not be asked about again. It is a hint for the job
 	// that asks. A wrong one costs a question or leaves a read waiting.
 	Answered []string
 	// Ask says a scheduled ask is due (marker.askDue). When it is not,
@@ -129,7 +129,7 @@ func Schedule(ctx context.Context, cfg Config) (Agenda, error) {
 	if err := cfg.check(); err != nil {
 		return Agenda{}, err
 	}
-	pulls, err := gh.List[pull](ctx, cfg.GitHub, fmt.Sprintf("repos/%s/pulls?state=open", cfg.Repo))
+	found, err := openMarkers(ctx, cfg)
 	if err != nil {
 		return Agenda{}, err
 	}
@@ -138,15 +138,12 @@ func Schedule(ctx context.Context, cfg Config) (Agenda, error) {
 	if err != nil {
 		return Agenda{}, err
 	}
+	// What any of the gate's comments remembers is not asked about again,
+	// on this pull request or another (spec section 11, amendment 91).
+	remembered := rememberedKeys(found, fingerprint)
 	var agenda Agenda
-	for _, pr := range pulls {
-		if !pr.dependabots(cfg.Repo) {
-			continue
-		}
-		c, err := findComment(ctx, cfg, pr.Number)
-		if err != nil {
-			return Agenda{}, err
-		}
+	for _, o := range found {
+		pr, c := o.pull, o.comment
 		m, standing := stand(c, pr.Head.SHA)
 		switch standing {
 		case waits:
@@ -154,11 +151,7 @@ func Schedule(ctx context.Context, cfg Config) (Agenda, error) {
 				Number: pr.Number, Head: pr.Head.SHA, Ask: m.askDue(pr.Head.SHA, now),
 				NotBefore: m.NotBefore, Deadline: m.Deadline,
 				PastDeadline: !m.Deadline.IsZero() && !now.Before(m.Deadline),
-			}
-			if m.Fingerprint == fingerprint {
-				for _, c := range m.Cache {
-					w.Answered = append(w.Answered, c.Key)
-				}
+				Answered:     slices.Clone(remembered),
 			}
 			agenda.Evaluate = append(agenda.Evaluate, w)
 		case undecided:

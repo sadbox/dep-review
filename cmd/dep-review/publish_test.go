@@ -164,7 +164,7 @@ func TestPublishRefreshed(t *testing.T) {
 			// rules, and the status GitHub shows, which the fake does not
 			// answer; there are no settings to fetch (spec section 11,
 			// amendments 56, 63 and 79).
-			calls: "GET pulls/7, GET pulls/7, GET issues/7/comments, GET rules/branches/main, GET commits/" + testHead + "/status, POST statuses/" + testHead + ", GET issues/7/comments, POST issues/7/comments"},
+			calls: "GET pulls/7, GET pulls/7, GET issues/7/comments, GET pulls, GET rules/branches/main, GET commits/" + testHead + "/status, POST statuses/" + testHead + ", GET issues/7/comments, POST issues/7/comments"},
 		// A scheduled run's publish job run again by itself: nothing is
 		// written, the comment still says wait, and the next run decides.
 		{name: "facts of an earlier attempt: not decided", dir: "7", pull: pullJSON("open", "mallory", testHead),
