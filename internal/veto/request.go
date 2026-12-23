@@ -93,7 +93,10 @@ const (
 type messagesRequest struct {
 	Model     string `json:"model"`
 	MaxTokens int    `json:"max_tokens"`
-	System    string `json:"system"`
+	// System is the system prompt as one text block, marked for the
+	// prompt cache (amendment 93): it is the only part of a request
+	// that is the same across a read's chunks.
+	System []systemBlock `json:"system"`
 	// Thinking is always {"type":"adaptive"}: the only setting the
 	// default model accepts, and the one that makes its relatives think.
 	Thinking     thinking     `json:"thinking"`
@@ -102,6 +105,18 @@ type messagesRequest struct {
 }
 
 type thinking struct {
+	Type string `json:"type"`
+}
+
+type systemBlock struct {
+	Type         string       `json:"type"`
+	Text         string       `json:"text"`
+	CacheControl cacheControl `json:"cache_control"`
+}
+
+// cacheControl is ephemeral with the default five minutes, far longer
+// than the gap between two chunks of a read.
+type cacheControl struct {
 	Type string `json:"type"`
 }
 
@@ -282,7 +297,7 @@ func requestBody(conf config.Config, user string) ([]byte, error) {
 	return encode(messagesRequest{
 		Model:     conf.Model,
 		MaxTokens: conf.MaxOutputTokens,
-		System:    systemPrompt,
+		System:    []systemBlock{{Type: "text", Text: systemPrompt, CacheControl: cacheControl{Type: "ephemeral"}}},
 		Thinking:  thinking{Type: "adaptive"},
 		OutputConfig: outputConfig{
 			Effort: conf.Effort,
