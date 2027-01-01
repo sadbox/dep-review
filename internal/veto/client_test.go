@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -667,7 +668,7 @@ func TestLogfNeverSeesText(t *testing.T) {
 	if strings.Contains(log.String(), secret) || strings.Contains(log.String(), f.apiKey) {
 		t.Errorf("log carries chunk text, model text or the key:\n%s", log.String())
 	}
-	for _, want := range []string{"1234 input tokens", "56 output tokens", "request-id req_fake_1", "exfiltration", "attempt 1 of 3 failed"} {
+	for _, want := range []string{"1234 input tokens (200 of them written to the cache, 34 read from it)", "56 output tokens", "request-id req_fake_1", "exfiltration", "attempt 1 of 3 failed"} {
 		if !strings.Contains(log.String(), want) {
 			t.Errorf("log lacks %q:\n%s", want, log.String())
 		}
@@ -726,5 +727,176 @@ func TestNewBaseURL(t *testing.T) {
 				t.Errorf("New = %v, want an error containing %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+// rateLimited is a 429 for the rate limit, with Retry-After secs when
+// secs is above 0.
+func rateLimited(secs int) reply {
+	r := httpError(429, "rate_limit_error")
+	if secs > 0 {
+		r.header = map[string]string{"Retry-After": strconv.Itoa(secs)}
+	}
+	return r
+}
+
+// TestRateLimitIsWaitedOut: a 429 for the rate limit is not an attempt
+// used. The read waits it out from its own budget, shared by its chunks,
+// and stops at the budget, at the run's deadline, or for the spend limit
+// (amendment 92).
+func TestRateLimitIsWaitedOut(t *testing.T) {
+	spend := httpError(429, "rate_limit_error")
+	b, _ := json.Marshal(map[string]any{"type": "error", "error": map[string]any{
+		"type": "rate_limit_error", "message": "fake spend limit",
+		"details": map[string]string{"error_code": spendLimitCode}}})
+	spend.body = string(b)
+
+	tests := []struct {
+		name      string
+		budget    int // rate_limit_wait_seconds
+		chunks    int
+		replies   []reply // in order; the last one repeats
+		wantReqs  int
+		wantWaits []time.Duration
+		wantErr   string // substring; "" for a verdict
+	}{
+		{"more 429s than attempts, then an answer", 900, 1,
+			[]reply{rateLimited(7), rateLimited(7), rateLimited(7), rateLimited(7), rateLimited(7), ok(answerJSON("no_veto", nil, ""))},
+			6, []time.Duration{7 * time.Second, 7 * time.Second, 7 * time.Second, 7 * time.Second, 7 * time.Second}, ""},
+		{"a 429 between failures leaves the attempts as they were", 900, 1,
+			[]reply{httpError(500, "api_error"), rateLimited(3), httpError(500, "api_error"), ok(answerJSON("no_veto", nil, ""))},
+			4, []time.Duration{2 * time.Second, 3 * time.Second, 4 * time.Second}, ""},
+		{"without retry-after the backoff stops at a minute", 900, 1,
+			[]reply{rateLimited(0), rateLimited(0), rateLimited(0), rateLimited(0), rateLimited(0), rateLimited(0), rateLimited(0), ok(answerJSON("no_veto", nil, ""))},
+			8, []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second, time.Minute, time.Minute}, ""},
+		{"the budget runs out", 20, 1,
+			[]reply{rateLimited(7)},
+			3, []time.Duration{7 * time.Second, 7 * time.Second}, "the read's wait for the rate limit is spent"},
+		{"the budget is the read's, not the chunk's", 10, 2,
+			[]reply{rateLimited(7), ok(answerJSON("no_veto", nil, "")), rateLimited(7)},
+			3, []time.Duration{7 * time.Second}, "part 2 of 2"},
+		{"no budget: a 429 is final", 0, 1,
+			[]reply{rateLimited(1)},
+			1, nil, "the read's wait for the rate limit is spent"},
+		{"the spend limit is final", 900, 1,
+			[]reply{spend},
+			1, nil, "HTTP 429 rate_limit_error"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeAPI(t)
+			f.cfg.conf.RateLimitWaitSeconds = tc.budget
+			f.reply = func(n int, _ recorded) reply {
+				if n >= len(tc.replies) {
+					n = len(tc.replies) - 1
+				}
+				return tc.replies[n]
+			}
+			c, waits := testClient(t, f, APIKey(f.apiKey))
+			chunks := []string{"a\n", "b\n"}[:tc.chunks]
+			v, err := c.Review(context.Background(), Request{Read: prepared(chunks...)})
+			if tc.wantErr == "" {
+				if err != nil || v.Answer != NoVeto {
+					t.Fatalf("Review = %+v, %v; want no_veto", v, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("Review error = %v, want one containing %q", err, tc.wantErr)
+			}
+			if n := len(f.recordedRequests()); n != tc.wantReqs {
+				t.Errorf("%d requests, want %d", n, tc.wantReqs)
+			}
+			if mustJSON(*waits) != mustJSON(tc.wantWaits) && (len(*waits) != 0 || len(tc.wantWaits) != 0) {
+				t.Errorf("waits = %v, want %v", *waits, tc.wantWaits)
+			}
+		})
+	}
+}
+
+// TestRateLimitStopsAtTheDeadline: a wait the run's time cannot hold is
+// not begun.
+func TestRateLimitStopsAtTheDeadline(t *testing.T) {
+	f := newFakeAPI(t)
+	f.reply = func(int, recorded) reply { return rateLimited(30) }
+	c, waits := testClient(t, f, APIKey(f.apiKey))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := c.Review(ctx, Request{Read: prepared("a\n")})
+	if err == nil || !strings.Contains(err.Error(), "the run's time is up") {
+		t.Fatalf("Review error = %v, want the deadline", err)
+	}
+	if len(*waits) != 0 {
+		t.Errorf("waited %v past the deadline", *waits)
+	}
+}
+
+func TestResetWait(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	h := http.Header{}
+	if got := resetWait(h, now); got != 0 {
+		t.Errorf("no headers: %s, want 0", got)
+	}
+	h.Set("Anthropic-Ratelimit-Requests-Reset", now.Add(3*time.Second).Format(time.RFC3339))
+	h.Set("Anthropic-Ratelimit-Input-Tokens-Reset", now.Add(41*time.Second+500*time.Millisecond).Format(time.RFC3339Nano))
+	if got := resetWait(h, now); got != 42*time.Second {
+		t.Errorf("the latest reset: %s, want 42s", got)
+	}
+	h = http.Header{}
+	h.Set("Anthropic-Ratelimit-Input-Tokens-Reset", now.Add(time.Minute).Format(time.RFC3339))
+	if got := resetWait(h, now); got != time.Minute {
+		t.Errorf("a reset a whole minute away: %s, want 1m0s, not past the cap", got)
+	}
+	h = http.Header{}
+	h.Set("Anthropic-Ratelimit-Tokens-Reset", now.Add(-time.Minute).Format(time.RFC3339))
+	h.Set("Anthropic-Ratelimit-Output-Tokens-Reset", "soon")
+	if got := resetWait(h, now); got != 0 {
+		t.Errorf("past and unreadable resets: %s, want 0", got)
+	}
+}
+
+// TestRateLimitResetHeader: a 429 without Retry-After waits until the
+// limit refills, as its reset header says.
+func TestRateLimitResetHeader(t *testing.T) {
+	f := newFakeAPI(t)
+	n := 0
+	f.reply = func(int, recorded) reply {
+		n++
+		if n == 1 {
+			r := rateLimited(0)
+			r.header = map[string]string{"Anthropic-Ratelimit-Input-Tokens-Reset": time.Now().Add(20 * time.Second).UTC().Format(time.RFC3339)}
+			return r
+		}
+		return ok(answerJSON("no_veto", nil, ""))
+	}
+	c, waits := testClient(t, f, APIKey(f.apiKey))
+	if _, err := c.Review(context.Background(), Request{Read: prepared("a\n")}); err != nil {
+		t.Fatal(err)
+	}
+	if len(*waits) != 1 || (*waits)[0] < 18*time.Second || (*waits)[0] > 21*time.Second {
+		t.Errorf("waits = %v, want about 20s", *waits)
+	}
+}
+
+func TestRetryAfterWait(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		v    string
+		want time.Duration
+	}{
+		{"7", 7 * time.Second},
+		{"0", 0},
+		{"-3", 0},
+		{"", 0},
+		{"soon", 0},
+		{now.Add(30 * time.Second).Format(http.TimeFormat), 30 * time.Second},
+		{now.Add(-30 * time.Second).Format(http.TimeFormat), 0},
+		{"99999999999999999", 24 * time.Hour},
+		{"999999999999999999999999", 24 * time.Hour},
+	} {
+		if got := retryAfterWait(tc.v, now); got != tc.want {
+			t.Errorf("retryAfterWait(%q) = %s, want %s", tc.v, got, tc.want)
+		}
+	}
+	if got := retryAfterWait("Fri, 31 Dec 9999 23:59:59 GMT", now); got <= maxRetryAfter {
+		t.Errorf("a date centuries ahead waits %s, want more than the cap", got)
 	}
 }

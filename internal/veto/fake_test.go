@@ -188,8 +188,14 @@ func (f *fakeAPI) checkCommon(w http.ResponseWriter, r *http.Request) ([]byte, b
 type wireRequest struct {
 	Model     string `json:"model"`
 	MaxTokens int    `json:"max_tokens"`
-	System    string `json:"system"`
-	Thinking  struct {
+	System    []struct {
+		Type         string `json:"type"`
+		Text         string `json:"text"`
+		CacheControl struct {
+			Type string `json:"type"`
+		} `json:"cache_control"`
+	} `json:"system"`
+	Thinking struct {
 		Type string `json:"type"`
 	} `json:"thinking"`
 	OutputConfig struct {
@@ -239,8 +245,10 @@ func (f *fakeAPI) messages(w http.ResponseWriter, r *http.Request) {
 		bad = "output_config.format is not a json_schema"
 	case len(req.Messages) != 1 || req.Messages[0].Role != "user" || req.Messages[0].Content == "":
 		bad = "messages is not one user turn"
-	case req.System == "":
-		bad = "no system prompt"
+	case len(req.System) != 1 || req.System[0].Type != "text" || req.System[0].Text == "":
+		bad = "system is not one text block"
+	case req.System[0].CacheControl.Type != "ephemeral":
+		bad = "the system block is not marked for the cache"
 	}
 	if bad != "" {
 		f.problem("messages: %s", bad)
@@ -256,7 +264,7 @@ func (f *fakeAPI) messages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n := len(f.requests)
-	rec := recorded{raw: body, header: r.Header.Clone(), system: req.System, user: req.Messages[0].Content}
+	rec := recorded{raw: body, header: r.Header.Clone(), system: req.System[0].Text, user: req.Messages[0].Content}
 	f.requests = append(f.requests, rec)
 	f.mu.Unlock()
 
@@ -396,7 +404,7 @@ func messageJSON(stop string, details any, blocks ...block) string {
 		"stop_reason":   stop,
 		"stop_sequence": nil,
 		"stop_details":  details,
-		"usage":         map[string]int{"input_tokens": 1234, "output_tokens": 56},
+		"usage":         map[string]int{"input_tokens": 1000, "cache_creation_input_tokens": 200, "cache_read_input_tokens": 34, "output_tokens": 56},
 	})
 	if err != nil {
 		panic(err)

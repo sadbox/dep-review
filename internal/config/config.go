@@ -83,6 +83,10 @@ type Config struct {
 	RequestTimeoutSeconds int `json:"request_timeout_seconds"`
 	// Attempts is how many times one chunk's request is sent.
 	Attempts int `json:"attempts"`
+	// RateLimitWaitSeconds is how long one read may wait out the API's
+	// rate limit (429) in all, on top of Attempts: a rate-limited
+	// request is not an attempt used.
+	RateLimitWaitSeconds int `json:"rate_limit_wait_seconds"`
 }
 
 // file is what the embedded file may say. Pointers tell an absent key
@@ -108,6 +112,7 @@ type file struct {
 	MaxChunks             *int    `json:"max_chunks"`
 	RequestTimeoutSeconds *int    `json:"request_timeout_seconds"`
 	Attempts              *int    `json:"attempts"`
+	RateLimitWaitSeconds  *int    `json:"rate_limit_wait_seconds"`
 }
 
 // Load returns the gate's settings: the embedded file's, and nothing
@@ -159,7 +164,8 @@ func complete(b []byte) (Config, error) {
 	if f.MinAgeHours == nil || f.UnreadAgeDays == nil || f.MajorAgeDays == nil || f.NewNameAgeDays == nil ||
 		f.WaitDeadlineDays == nil || f.FastPath == nil || f.FastPathCompanions == nil || f.OwnWorkflows == nil ||
 		f.Model == nil || f.Effort == nil || f.ContextTokens == nil || f.MaxOutputTokens == nil ||
-		f.ChunkBytes == nil || f.MaxChunks == nil || f.RequestTimeoutSeconds == nil || f.Attempts == nil {
+		f.ChunkBytes == nil || f.MaxChunks == nil || f.RequestTimeoutSeconds == nil || f.Attempts == nil ||
+		f.RateLimitWaitSeconds == nil {
 		return Config{}, errors.New("a key is missing")
 	}
 	c := Config{
@@ -178,6 +184,7 @@ func complete(b []byte) (Config, error) {
 		MaxChunks:             *f.MaxChunks,
 		RequestTimeoutSeconds: *f.RequestTimeoutSeconds,
 		Attempts:              *f.Attempts,
+		RateLimitWaitSeconds:  *f.RateLimitWaitSeconds,
 	}
 	// Only that each is there and is not nonsense. Whether they fit each
 	// other and the model (chunk size against the context window) is
@@ -197,6 +204,7 @@ func complete(b []byte) (Config, error) {
 		{"max_chunks", c.MaxChunks, 1},
 		{"request_timeout_seconds", c.RequestTimeoutSeconds, 1},
 		{"attempts", c.Attempts, 1},
+		{"rate_limit_wait_seconds", c.RateLimitWaitSeconds, 0},
 	} {
 		if n.value < n.min {
 			return Config{}, fmt.Errorf("%s is %d, want at least %d", n.key, n.value, n.min)

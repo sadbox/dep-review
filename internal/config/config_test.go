@@ -17,7 +17,7 @@ import (
 // modelKeys are the settings of spec section 11, amendment 10. The spec
 // names them and gives no values; the values are internal/veto's, and a
 // test there keeps the two equal.
-var modelKeys = []string{"model", "effort", "context_tokens", "max_output_tokens", "chunk_bytes", "max_chunks", "request_timeout_seconds", "attempts"}
+var modelKeys = []string{"model", "effort", "context_tokens", "max_output_tokens", "chunk_bytes", "max_chunks", "request_timeout_seconds", "attempts", "rate_limit_wait_seconds"}
 
 // specDefaults is section 5 of the spec, value by value, and the model
 // settings as the embedded file has them.
@@ -39,6 +39,7 @@ func specDefaults() Config {
 		MaxChunks:             12,
 		RequestTimeoutSeconds: 600,
 		Attempts:              3,
+		RateLimitWaitSeconds:  900,
 		Listed: Lists{
 			GoModules: []string{"golang.org/x/", "google.golang.org/", "cloud.google.com/go",
 				"github.com/aws/", "github.com/Azure/", "github.com/AzureAD/",

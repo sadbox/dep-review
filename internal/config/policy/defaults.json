@@ -28,5 +28,6 @@
   "chunk_bytes": 400000,
   "max_chunks": 12,
   "request_timeout_seconds": 600,
-  "attempts": 3
+  "attempts": 3,
+  "rate_limit_wait_seconds": 900
 }
