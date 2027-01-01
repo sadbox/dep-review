@@ -103,7 +103,7 @@ type Chunk struct {
 // so the two cannot drift apart; a change here changes veto's fingerprint,
 // and with it every stored verdict's key.
 const TextFormat = `The text is a list of changed files. Each chunk stands alone.
-A line that starts with "==" was written by the gate. "== file: PATH (...)" starts a file and says whether it was added or changed, and whether only part of it is shown. A file that continues in another chunk is marked "[part N]" there and here. No other line starts with "==".
+A line that starts with "==" was written by the gate. "== file: PATH (...)" starts a file and says whether it was added or changed, and whether only part of it is shown. An added file may be shown as its changes from a file of the old version that the line names: there its unchanged and "-" lines are that other file's text, which the old version already had. A file that continues in another chunk is marked "[part N]" there and here. No other line starts with "==".
 A line that starts with "@@" starts a hunk, as in a unified diff.
 Every other line is the file's own text behind one marker character: "+" for a line added, "-" for a line removed, a space for an unchanged line of context, "\" for git's note about a missing final newline.
 A line that starts with "~" continues the line above it, which was too long to keep in one piece; the character after "~" repeats that line's marker.

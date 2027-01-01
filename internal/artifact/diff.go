@@ -8,9 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"golang.org/x/mod/semver"
 )
 
 const (
@@ -78,7 +81,8 @@ func compare(oldTree, newTree *tree) (changed, removed []string) {
 func readChanged(ctx context.Context, kind Kind, oldTree, newTree *tree, changed []string, d *differ, maxFile int64, maxText int) ([]section, []unreadFile, error) {
 	var sections []section
 	var unread []unreadFile
-	held := 0 // bytes of text in sections
+	held := 0                 // bytes of text in sections
+	var siblings siblingIndex // made at the first added file
 	for _, p := range changed {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
@@ -99,6 +103,21 @@ func readChanged(ctx context.Context, kind Kind, oldTree, newTree *tree, changed
 
 		status := "added"
 		var before []byte
+		var sibling string // the old file an added file is compared with, if any
+		if _, ok := oldTree.files[p]; !ok {
+			if siblings == nil {
+				siblings = newSiblingIndex(oldTree)
+			}
+			if sp, ok := siblings.sibling(p); ok && oldTree.files[sp].size <= maxFile {
+				b, err := oldTree.root.ReadFile(sp)
+				if err != nil {
+					return nil, nil, err
+				}
+				if isText(b) {
+					sibling, before = sp, b
+				}
+			}
+		}
 		if of, ok := oldTree.files[p]; ok {
 			// When there is nothing readable to compare with, the
 			// model is shown all of the new file.
@@ -114,25 +133,34 @@ func readChanged(ctx context.Context, kind Kind, oldTree, newTree *tree, changed
 		}
 
 		s := section{path: p, file: nf}
-		var hunks []string
-		switch {
-		case (kind == NPMTarball || kind == ActionTarball) && len(content) > bundleBytes:
-			hunks = newLines(before, content)
-			status += fmt.Sprintf("; larger than %d KB, so only the lines that occur nowhere in the old version are shown, with %d lines around each",
-				bundleBytes>>10, contextLines)
-			if len(hunks) == 0 {
-				status += "; there are none: lines were only removed or moved"
-			}
-			s.bundle = true
-		case len(content) == 0 && len(before) == 0:
-			status += "; empty"
-		default:
-			if hunks, err = d.diff(ctx, before, content); err != nil {
+		bundle := (kind == NPMTarball || kind == ActionTarball) && len(content) > bundleBytes
+		hunks, more, err := render(ctx, d, bundle, before, content)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", escapeLine(p), err)
+		}
+		hunks = escapeAll(hunks)
+		if sibling != "" {
+			// The comparison counts only when it shows less than the
+			// whole file would, as the chunks count it (escaped, with
+			// the header): a sibling that is not like the new file adds
+			// its own lines as removed ones.
+			whole, wholeMore, err := render(ctx, d, bundle, nil, content)
+			if err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", escapeLine(p), err)
 			}
+			whole = escapeAll(whole)
+			from := status + "; shown as its changes from " + escapeLine(sibling) +
+				", a file of the same name in the old version under a directory named for another version" + more
+			if shown(from, hunks) < shown(status+wholeMore, whole) {
+				status = from
+			} else {
+				hunks, status = whole, status+wholeMore
+			}
+		} else {
+			status += more
 		}
+		s.bundle = bundle
 		for _, h := range hunks {
-			h = escapeText(h)
 			held += len(h)
 			s.hunks = append(s.hunks, h)
 		}
@@ -140,6 +168,123 @@ func readChanged(ctx context.Context, kind Kind, oldTree, newTree *tree, changed
 		sections = append(sections, s)
 	}
 	return sections, unread, nil
+}
+
+// render is a file's hunks against before (nil for none), in the bundle
+// view or as a diff, and what the header says of the view.
+func render(ctx context.Context, d *differ, bundle bool, before, content []byte) ([]string, string, error) {
+	switch {
+	case before != nil && bytes.Equal(before, content):
+		// Only an added file compared with its sibling can be the
+		// same as what it is compared with; git prints nothing then.
+		return nil, "; there are none: it is the same text", nil
+	case bundle:
+		hunks := newLines(before, content)
+		more := fmt.Sprintf("; larger than %d KB, so only the lines that occur nowhere in the old version are shown, with %d lines around each",
+			bundleBytes>>10, contextLines)
+		if len(hunks) == 0 {
+			more += "; there are none: lines were only removed or moved"
+		}
+		return hunks, more, nil
+	case len(content) == 0 && len(before) == 0:
+		return nil, "; empty", nil
+	default:
+		hunks, err := d.diff(ctx, before, content)
+		return hunks, "", err
+	}
+}
+
+// shown is how many bytes a section takes in a chunk: its header line
+// and its hunks, which are escaped already. A file split over chunks
+// repeats its header in each; that is not counted, and can tip the
+// choice only by the header's length a chunk.
+func shown(status string, hunks []string) int {
+	n := len(status) + 1
+	for _, h := range hunks {
+		n += len(h)
+	}
+	return n
+}
+
+func escapeAll(hunks []string) []string {
+	for i, h := range hunks {
+		hunks[i] = escapeText(h)
+	}
+	return hunks
+}
+
+// siblingIndex finds, for a file only the new version has, the file of
+// the old version it is compared with (spec section 11, amendment 94): the
+// same path with its nearest directory named for a version (v1.45.0, or
+// 1.45.0) replaced by another such name, the highest of those the old
+// version has. A release that adds a directory for a new version of
+// something it carries, as go.opentelemetry.io/otel adds one for each
+// semantic-conventions version, adds files that are mostly the previous
+// version's; shown whole, they were most of the read. Only the old
+// version is looked in: what the model does not see again is what the
+// version the repository already has already had.
+type siblingIndex map[string][]siblingFile
+
+type siblingFile struct{ version, path string }
+
+func newSiblingIndex(old *tree) siblingIndex {
+	x := siblingIndex{}
+	for p := range old.files {
+		parts := strings.Split(p, "/")
+		// Only the nearest version directory: sibling looks up no other.
+		for i := len(parts) - 2; i >= 0; i-- {
+			if v, ok := versionName(parts[i]); ok {
+				k := blankPart(parts, i)
+				x[k] = append(x[k], siblingFile{v, p})
+				break
+			}
+		}
+	}
+	return x
+}
+
+// sibling is the old file an added file at p is compared with.
+func (x siblingIndex) sibling(p string) (string, bool) {
+	parts := strings.Split(p, "/")
+	for i := len(parts) - 2; i >= 0; i-- {
+		v, ok := versionName(parts[i])
+		if !ok {
+			continue
+		}
+		// Only the nearest version-named directory counts.
+		var best siblingFile
+		for _, c := range x[blankPart(parts, i)] {
+			if semver.Compare(c.version, v) == 0 {
+				continue
+			}
+			switch cmp := semver.Compare(c.version, best.version); {
+			case best.path == "", cmp > 0,
+				cmp == 0 && len(c.path) > len(best.path),
+				cmp == 0 && len(c.path) == len(best.path) && c.path > best.path:
+				best = c
+			}
+		}
+		return best.path, best.path != ""
+	}
+	return "", false
+}
+
+// versionName is a directory name read as a semantic version, with the
+// "v" it may lack: major, minor and patch, as semver.org has it, and not
+// x/mod's shorthands, which would make any number (a year, say) one.
+func versionName(s string) (string, bool) {
+	if !strings.HasPrefix(s, "v") {
+		s = "v" + s
+	}
+	core, _, _ := strings.Cut(s, "+")
+	core, _, _ = strings.Cut(core, "-")
+	return s, semver.IsValid(s) && strings.Count(core, ".") == 2
+}
+
+func blankPart(parts []string, i int) string {
+	c := slices.Clone(parts)
+	c[i] = "\x00"
+	return strings.Join(c, "/")
 }
 
 // unreadFile is a changed or added file the model is not shown.
